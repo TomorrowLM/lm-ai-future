@@ -2,20 +2,20 @@
 import os
 from langchain_community.document_loaders import TextLoader
 from langchain_community.vectorstores import Zilliz
-from langchain_openai import OpenAIEmbeddings
+from core.embedding import GLMEmbeddings
 from langchain_text_splitters import CharacterTextSplitter
 
 loader = TextLoader("../../resource/knowledge.txt", encoding="UTF-8")
 documents = loader.load()
 text_splitter = CharacterTextSplitter(chunk_size=1500, chunk_overlap=0)
 docs = text_splitter.split_documents(documents)
-embeddings = OpenAIEmbeddings()
+embeddings = GLMEmbeddings()
 
 vector_db = Zilliz.from_documents(  # or Milvus.from_documents
     docs,
     embeddings,
-    #存储到collection_1中
-    collection_name="collection_2",
+    # 存储到 GLM 专用集合中
+    collection_name="glm_collection_2",
     connection_args={"uri": os.getenv("MILVUS_API_URL"), "token": os.getenv("MILVUS_API_KEY")},
     #drop_old=True,  # Drop the old Milvus collection if it exists
     auto_id=True,
