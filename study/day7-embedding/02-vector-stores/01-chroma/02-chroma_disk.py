@@ -16,8 +16,8 @@ embedding_function = GLMEmbeddings()
 query = "Pixar公司是做什么的?"
 
 # 保存到磁盘
-db2 = Chroma.from_documents(docs, embedding_function, persist_directory="./chroma_db", collection_name="glm_collection11")
+db2 = Chroma.from_documents(docs, embedding_function, persist_directory="./chroma_db_1", collection_name="glm_collection1122333")
 # 从磁盘加载
-db3 = Chroma(persist_directory="./chroma_db", collection_name="glm_collection", embedding_function=embedding_function)
+db3 = Chroma(persist_directory="./chroma_db", collection_name="glm_collection1122333", embedding_function=embedding_function)
 docs = db3.similarity_search(query)
-print(docs[0].page_content)
+print(docs)
