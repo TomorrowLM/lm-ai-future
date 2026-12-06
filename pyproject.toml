@@ -31,6 +31,9 @@ dependencies = [
     "tiktoken>=0.13.0",
     "uvicorn>=0.23.2",
     "wikipedia>=1.4.0",
+    "pypdf>=7.2.0",
+    "pillow>=12.3.0",
+    "rapidocr>=3.10.0",
 ]
 
 [dependency-groups]
