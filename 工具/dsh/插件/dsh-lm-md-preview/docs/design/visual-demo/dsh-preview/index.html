@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH · Markdown 预览</title>
+<style>
+:root{color-scheme:light;--bg:#f6f7f8;--panel:#fff;--line:#e5e7eb;--ink:#182230;--muted:#7b8795;--blue:#3978f6;--blue-soft:#eaf1ff;--code:#20252c;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;min-width:800px;height:100vh;overflow:hidden;color:var(--ink);background:var(--bg)}button,input,textarea{font:inherit}button{cursor:pointer}
+.app{display:grid;grid-template-columns:218px minmax(0,1fr);height:100vh;min-height:0}
+.global-sidebar{display:flex;flex-direction:column;gap:22px;padding:20px 14px;background:#fff;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 7px 12px;font-weight:750;font-size:16px}.brand-mark{display:grid;width:30px;height:30px;place-items:center;border-radius:9px;background:#171b22;color:#fff}
+.nav-group{display:grid;gap:4px}.nav-label{padding:5px 9px;color:#8993a0;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.nav-item{display:flex;align-items:center;gap:10px;min-height:37px;padding:0 10px;border-radius:8px;color:#5d6876;font-size:13px}.nav-item.active{color:#245dc8;background:var(--blue-soft);font-weight:650}.nav-icon{width:18px;text-align:center;color:#758191}
+.sidebar-bottom{margin-top:auto;padding:10px;color:var(--muted);font-size:12px}
+.workspace{min-width:0;min-height:0;height:100vh;display:grid;grid-template-rows:58px minmax(0,1fr)}.topbar{display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:#fff;border-bottom:1px solid var(--line)}
+.breadcrumbs{display:flex;align-items:center;gap:9px;color:#748091;font-size:12px}.breadcrumbs strong{color:#263244}
+.top-actions{display:flex;gap:8px}.icon-btn{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:#718093}.icon-btn:hover{background:#f0f3f7}
+.page{min-width:0;min-height:0;height:100%;overflow:hidden;padding:14px 18px 18px}
+.dot{width:7px;height:7px;flex:0 0 auto;border-radius:50%;background:#60b889}
+.btn{min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#465468;font-size:12px;font-weight:600}.btn:hover{background:#f7f9fc}.btn.primary{border-color:var(--blue);background:var(--blue);color:#fff}
+.workbench{--chat-width:43%;min-width:0;min-height:0;height:100%;display:grid;grid-template-columns:minmax(300px,var(--chat-width)) 8px minmax(0,1fr);gap:10px}
+.file-pill{display:flex;align-items:center;gap:7px;max-width:300px;padding:7px 10px;overflow:hidden;border:1px solid var(--line);border-radius:8px;background:#fff;color:#546173;font-size:12px;white-space:nowrap}
+.chat-pane,.preview-pane{min-width:0;min-height:0;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 36px rgba(18,28,45,.06)}
+.chat-pane{display:grid;grid-template-rows:52px minmax(0,1fr) auto}.chat-head,.preview-head{display:flex;align-items:center;justify-content:space-between;padding:0 15px;border-bottom:1px solid var(--line);background:#fcfcfd}.chat-title{font-size:13px;font-weight:700}.chat-subtitle{margin-top:3px;color:#8a95a2;font-size:10px}.chat-actions{display:flex;align-items:center;gap:4px}
+.chat-messages{min-height:0;overflow:auto;padding:20px 17px 24px;background:#fff}.message{max-width:92%;margin-bottom:17px}.message.user{margin-left:auto}.message-bubble{padding:11px 13px;border:1px solid #e8ebf0;border-radius:12px;background:#f7f8fa;color:#374252;font-size:12px;line-height:1.7}.message.user .message-bubble{border-color:#dbe7ff;background:#edf3ff}.message-meta{margin-top:5px;color:#98a1ac;font-size:10px}.message.user .message-meta{text-align:right}.message-bubble p{margin:0 0 7px}.message-bubble p:last-child{margin-bottom:0}.message-bubble ul{margin:5px 0;padding-left:18px}
+.composer{padding:12px;border-top:1px solid var(--line);background:#fff}.composer-context{display:flex;align-items:center;gap:7px;margin-bottom:8px;color:#6d7988;font-size:10px}.composer-context .file-pill{max-width:220px;padding:4px 7px;font-size:10px}.composer-box{padding:10px;border:1px solid #dfe4eb;border-radius:10px;background:#fff}.composer-input{display:block;width:100%;min-height:58px;resize:vertical;border:0;outline:0;color:#354153;font-size:12px;line-height:1.6}.composer-input::placeholder{color:#a0a8b3}.composer-footer{display:flex;align-items:center;justify-content:space-between;margin-top:8px}.composer-hint{color:#9aa3ae;font-size:10px}.composer-send{min-height:30px;padding:0 12px}
+.splitter{position:relative;display:grid;place-items:center;cursor:col-resize;touch-action:none}.splitter:before{content:"";width:3px;height:48px;border-radius:4px;background:#d8dde5;transition:background .15s}.splitter:hover:before,.workbench.resizing .splitter:before{background:#8aaaf0}.splitter:after{content:"";position:absolute;inset:0 -8px;z-index:2}
+.outline{min-height:0;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;overflow:hidden;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 36px rgba(18,28,45,.06)}
+.preview-pane{display:grid;grid-template-rows:46px minmax(0,1fr)}.preview-head{gap:10px}.preview-heading{min-width:0;display:flex;align-items:center;gap:9px}.preview-heading strong{font-size:12px}.preview-heading span{color:#8a95a2;font-size:10px}.preview-head-actions{display:flex;align-items:center;gap:3px}.preview-body{min-width:0;min-height:0;display:grid;grid-template-columns:218px minmax(0,1fr);gap:12px;padding:12px}.preview-pane.toc-collapsed .preview-body{grid-template-columns:minmax(0,1fr)}.preview-pane.toc-collapsed .outline{display:none}
+.outline-head{display:flex;justify-content:space-between;padding:14px 14px 10px}.outline-title{font-size:13px;font-weight:700}.count{color:#929ba6;font-size:11px}
+.search{margin:0 12px 10px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;outline:none;font-size:12px}.search:focus{border-color:#86aaf7;box-shadow:0 0 0 3px #3978f61f}
+.toc{min-height:0;overflow:auto;padding:0 9px 12px}.toc a{display:block;margin:2px 0;padding:7px 9px;border-left:2px solid transparent;border-radius:0 6px 6px 0;color:#667386;font-size:12px;line-height:1.45;text-decoration:none}.toc a[data-level="2"]{padding-left:20px}.toc a[data-level="3"]{padding-left:32px;font-size:11px}.toc a:hover{color:#2b64ce;background:#f5f8ff}.toc a.active{border-left-color:var(--blue);background:var(--blue-soft);color:#245dc8;font-weight:650}
+.outline-foot{padding:10px 13px;border-top:1px solid var(--line);color:#8a95a2;font-size:10px}
+.reader{min-width:0;min-height:0;display:grid;grid-template-rows:40px minmax(0,1fr);overflow:hidden;border:1px solid var(--line);border-radius:9px;background:#fff}
+.reader-head{display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid var(--line);background:#fcfcfd}.reader-meta{display:flex;gap:9px;color:#7b8694;font-size:11px}.reader-meta strong{color:#4e5b6e;font-size:12px}
+.article-scroll{min-height:0;overflow:auto;scroll-behavior:smooth}article{width:min(100%,860px);margin:0 auto;padding:36px 52px 90px;color:#252d39;font-size:15px;line-height:1.78;overflow-wrap:anywhere}
+article h1,article h2,article h3{line-height:1.35;font-weight:700;letter-spacing:.01em;scroll-margin-top:20px}article h1{margin:0 0 20px;padding-bottom:12px;border-bottom:1px solid #e2e6ec;font-size:2.125em}article h2{margin:34px 0 14px;padding-left:12px;border-left:3px solid #4d8bf5;font-size:1.8125em}article h3{margin:25px 0 10px;font-size:1.4em}
+article p{margin:0 0 14px}article ul,article ol{padding-left:1.55em}article li{padding:2px 0}article strong{color:#202a38;font-weight:750}article a{color:#2d6fd7}
+article code:not(pre code){padding:.12em .38em;border-radius:4px;background:#eef1f5;color:#a64d19;font-family:ui-monospace,Consolas,monospace;font-size:.9em}
+pre{margin:16px 0 20px;overflow:auto;border:1px solid #333b46;border-radius:8px;background:var(--code);color:#d9e2ef}pre code{display:block;min-width:max-content;padding:17px 19px;font:12px/1.72 ui-monospace,Consolas,monospace}
+.kw{color:#c792ea}.fn{color:#82aaff}.str{color:#c3e88d}.cm{color:#78869a;font-style:italic}.num{color:#f78c6c}
+blockquote{margin:16px 0;padding:3px 0 3px 16px;border-left:3px solid #b6c9e8;color:#657184}
+table{width:100%;margin:18px 0;border-collapse:collapse;font-size:13px}th,td{padding:9px 11px;border:1px solid #e3e7ed;text-align:left}th{background:#f3f6fa}
+.math{margin:18px 0;padding:18px;border:1px solid #ebedf0;border-radius:8px;background:#fbfcfd;text-align:center;font:italic 21px Georgia,serif}
+.diagram{display:flex;align-items:center;justify-content:center;gap:13px;margin:17px 0 24px;padding:20px;overflow:auto;border:1px solid #e3e7ed;border-radius:8px;background:#fbfcfe}.node{min-width:116px;padding:12px 10px;border:1px solid #94acd1;border-radius:8px;background:#fff;color:#43536b;font-size:11px;text-align:center}.arrow{color:#8293ac;font-size:18px}
+.ref{color:#2d69d8;font-weight:650}
+.toast{position:fixed;right:24px;bottom:20px;padding:9px 12px;border:1px solid #cce8d9;border-radius:8px;background:#f2fbf6;color:#267650;font-size:12px;opacity:0;transform:translateY(6px);transition:.18s;pointer-events:none}.toast.show{opacity:1;transform:translateY(0)}
+@media(max-width:1100px){.app{grid-template-columns:64px minmax(0,1fr)}.global-sidebar{padding:16px 9px}.brand{justify-content:center;padding-inline:0}.brand-name,.nav-label,.nav-text,.sidebar-bottom{display:none}.nav-item{justify-content:center;padding:0}.workbench{--chat-width:39%;grid-template-columns:minmax(260px,var(--chat-width)) 8px minmax(0,1fr);gap:6px}.preview-body{grid-template-columns:minmax(132px,34%) minmax(0,1fr);gap:8px;padding:8px}.preview-heading span,.reader-meta span,.outline .count{display:none}.reader-head{padding-inline:8px}.reader-head .icon-btn{width:26px;font-size:10px}.reader-head .btn{padding-inline:6px!important;font-size:9px!important}article{padding-inline:18px}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="global-sidebar" aria-label="DSH 导航">
+    <div class="brand"><span class="brand-mark">鲸</span><span class="brand-name">DeepSeek <small>HARNESS</small></span></div>
+    <nav class="nav-group">
+      <div class="nav-item"><span class="nav-icon">＋</span><span class="nav-text">新会话</span></div>
+      <div class="nav-item"><span class="nav-icon">◇</span><span class="nav-text">插件</span></div>
+      <div class="nav-item"><span class="nav-icon">◷</span><span class="nav-text">自动化任务</span></div>
+    </nav>
+    <nav class="nav-group">
+      <div class="nav-label">工作区</div>
+      <div class="nav-item"><span class="nav-icon">▱</span><span class="nav-text">LM</span></div>
+      <div class="nav-item"><span class="nav-icon">▱</span><span class="nav-text">dsh-task-orchestrator</span></div>
+    </nav>
+    <nav class="nav-group">
+      <div class="nav-label">插件页面</div>
+      <div class="nav-item active"><span class="nav-icon">▤</span><span class="nav-text">Markdown 预览</span></div>
+    </nav>
+    <div class="sidebar-bottom">DSH 原生 Markdown 预览概念演示</div>
+  </aside>
+  <main class="workspace">
+    <header class="topbar"><div class="breadcrumbs"><span>插件</span><span>›</span><strong>Markdown 预览</strong></div><div class="top-actions"><button class="icon-btn" title="刷新预览">⟳</button><button class="icon-btn" title="设置">⚙</button><span style="color:#a0a8b3">☼</span></div></header>
+    <section class="page">
+      <div id="workbench" class="workbench">
+        <section class="chat-pane" aria-label="DSH 对话">
+          <header class="chat-head"><div><div class="chat-title">相似度检索</div><div class="chat-subtitle">DeepSeek Harness 对话</div></div><div class="chat-actions"><button class="icon-btn" title="新建会话">＋</button><button class="icon-btn" title="更多操作">···</button></div></header>
+          <div class="chat-messages">
+            <div class="message user"><div class="message-bubble">帮我理解一下余弦相似度在向量检索中的作用。</div><div class="message-meta">你 · 10:42</div></div>
+            <div class="message"><div class="message-bubble"><p>余弦相似度通过比较两个向量的方向，估算它们在语义上的接近程度。它常用于向量检索：</p><ul><li>把文档和问题转换成向量；</li><li>计算问题向量与文档向量的相似程度；</li><li>把最相关的文档片段交给模型回答。</li></ul><p>右侧预览展示了对应文档，你可以用目录快速定位，或把章节引用加入草稿。</p></div><div class="message-meta">DeepSeek Harness · 已完成</div></div>
+            <div class="message user"><div class="message-bubble">公式里的分母为什么要乘两个向量的范数？</div><div class="message-meta">你 · 10:44</div></div>
+          </div>
+          <form id="chat-form" class="composer">
+            <div class="composer-context"><span>上下文</span><span class="file-pill"><span class="dot"></span><span>相似度检索.md</span><span>已关联</span></span></div>
+            <div class="composer-box"><textarea id="composer-input" class="composer-input" placeholder="发送消息，或引用右侧预览章节…"></textarea><div class="composer-footer"><span class="composer-hint">引用只会添加到草稿，不会自动发送</span><button class="btn primary composer-send" type="submit">发送</button></div></div>
+          </form>
+        </section>
+        <div id="splitter" class="splitter" role="separator" aria-label="调整聊天与预览宽度" aria-orientation="vertical" aria-valuenow="43" tabindex="0"></div>
+        <section id="preview-pane" class="preview-pane" aria-label="Markdown 预览">
+          <header class="preview-head"><div class="preview-heading"><strong>Markdown 预览</strong><span>相似度检索.md · 第 1,248–1,392 行</span></div><div class="preview-head-actions"><button id="toggle-toc" class="icon-btn" title="折叠目录" aria-label="折叠目录" aria-expanded="true">☰</button><button class="icon-btn" title="在 VS Code 中打开">↗</button><button class="icon-btn" title="刷新预览">⟳</button></div></header>
+          <div class="preview-body">
+          <aside class="outline" aria-label="文档目录">
+            <div class="outline-head"><span class="outline-title">本文目录</span><span class="count">6 个标题</span></div>
+            <input id="toc-search" class="search" type="search" placeholder="搜索标题…" aria-label="搜索目录标题">
+            <nav id="toc" class="toc">
+              <a class="active" data-level="1" href="#intro">相似度检索</a>
+              <a data-level="2" href="#why">为什么需要相似度</a>
+              <a data-level="2" href="#embedding">Embedding 向量</a>
+              <a data-level="2" href="#cosine">余弦相似度</a>
+              <a data-level="3" href="#formula">计算公式</a>
+              <a data-level="2" href="#flow">检索流程</a>
+            </nav>
+            <div class="outline-foot">点击目录项跳到正文对应章节</div>
+          </aside>
+          <section class="reader" aria-label="Markdown 正文预览">
+          <div class="reader-head"><div class="reader-meta"><strong>相似度检索.md</strong><span>DSH 原生预览</span></div><div><button class="icon-btn" title="缩小字号">A−</button><button class="icon-btn" title="放大字号">A+</button><button id="add-reference" class="btn primary" style="min-height:28px;padding:0 9px;font-size:10px">引用当前章节</button></div></div>
+          <div id="article-scroll" class="article-scroll"><article>
+            <h1 id="intro">相似度检索</h1>
+            <p>相似度检索根据语义或特征，找出与查询内容最接近的文档。它常用于 <strong>RAG</strong>：先从知识库中找相关片段，再把片段交给模型组织回答。</p>
+            <blockquote>正文由 DSH 的 Markdown 渲染组件展示；左侧会话仍是 DSH 原生界面。</blockquote>
+            <h2 id="why">为什么需要相似度</h2>
+            <p>精确匹配只能找到字面相同的词。向量检索会把文本映射到向量空间，因此“苹果”和“水果”即使没有相同字符，也可能得到较高的语义相似度。</p>
+            <h2 id="embedding">Embedding 向量</h2>
+            <p><code>Embedding</code> 模型把文本转为一组数字。模型会尽量让语义接近的文本在向量空间中靠近。</p>
+            <pre><code><span class="kw">from</span> langchain_core.documents <span class="kw">import</span> Document
+<span class="kw">from</span> langchain_openai <span class="kw">import</span> OpenAIEmbeddings
+
+<span class="cm"># 文档与查询使用同一个 Embedding 模型</span>
+embeddings = <span class="fn">OpenAIEmbeddings</span>(model=<span class="str">"text-embedding-3-small"</span>)
+vector = embeddings.embed_query(<span class="str">"苹果是什么？"</span>)</code></pre>
+            <h2 id="cosine">余弦相似度</h2>
+            <p>余弦相似度比较两个向量的方向。结果越接近 <code>1</code>，通常表示方向越接近。</p>
+            <h3 id="formula">计算公式</h3>
+            <div class="math">cos(A, B) = <span style="display:inline-grid;vertical-align:middle;grid-template-rows:auto auto;padding:0 10px"><span style="padding:0 12px 4px;border-bottom:1px solid">A · B</span><span style="padding-top:4px">‖A‖ × ‖B‖</span></span></div>
+            <table><thead><tr><th>向量方向</th><th>夹角</th><th>余弦相似度</th></tr></thead><tbody><tr><td>相同</td><td>0°</td><td>1</td></tr><tr><td>垂直</td><td>90°</td><td>0</td></tr><tr><td>相反</td><td>180°</td><td>-1</td></tr></tbody></table>
+            <h2 id="flow">检索流程</h2>
+            <p>文档先完成向量化并保存；查询时再对用户问题向量化，然后按距离排序取回最相关的片段。</p>
+            <div class="diagram" role="img" aria-label="文档向量化、相似度检索、模型回答流程图"><div class="node">文档向量化</div><span class="arrow">→</span><div class="node">相似度检索</div><span class="arrow">→</span><div class="node">模型回答</div></div>
+            <p>目录项会跟随正文滚动更新当前章节。试试点击左侧目录，或用“引用当前章节”把引用添加到 DSH 草稿。</p>
+          </article></div>
+          </section>
+          </div>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite">已追加引用到草稿，尚未发送</div>
+<script>
+const scroll=document.querySelector('#article-scroll'),links=[...document.querySelectorAll('.toc a')],sections=links.map(link=>document.querySelector(link.getAttribute('href'))).filter(Boolean);
+function active(id){links.forEach(link=>link.classList.toggle('active',link.hash==='#'+id))}
+links.forEach(link=>link.addEventListener('click',event=>{event.preventDefault();const target=document.querySelector(link.hash);target?.scrollIntoView({behavior:'smooth',block:'start'});active(target?.id||'')}));
+scroll.addEventListener('scroll',()=>{let current=sections[0];for(const section of sections)if(section.getBoundingClientRect().top<150)current=section;if(current)active(current.id)},{passive:true});
+document.querySelector('#toc-search').addEventListener('input',event=>{const query=event.target.value.trim().toLocaleLowerCase();links.forEach(link=>link.hidden=query&&!link.textContent.toLocaleLowerCase().includes(query))});
+const preview=document.querySelector('#preview-pane'),tocToggle=document.querySelector('#toggle-toc');
+tocToggle.addEventListener('click',()=>{const collapsed=preview.classList.toggle('toc-collapsed');tocToggle.setAttribute('aria-expanded',String(!collapsed));tocToggle.setAttribute('aria-label',collapsed?'展开目录':'折叠目录');tocToggle.title=collapsed?'展开目录':'折叠目录'});
+document.querySelector('#add-reference').addEventListener('click',()=>{const input=document.querySelector('#composer-input'),reference='@相似度检索.md:1261-1278';input.value=input.value.trimEnd()+(input.value.trim()?' ':'')+reference;input.focus();const toast=document.querySelector('#toast');toast.classList.add('show');setTimeout(()=>toast.classList.remove('show'),2200)});
+document.querySelector('#chat-form').addEventListener('submit',event=>event.preventDefault());
+const workbench=document.querySelector('#workbench'),splitter=document.querySelector('#splitter');let dragging=false;
+splitter.addEventListener('pointerdown',event=>{dragging=true;splitter.setPointerCapture(event.pointerId);workbench.classList.add('resizing')});
+splitter.addEventListener('pointermove',event=>{if(!dragging)return;const rect=workbench.getBoundingClientRect(),percent=Math.max(32,Math.min(62,((event.clientX-rect.left)/rect.width)*100));workbench.style.setProperty('--chat-width',percent+'%');splitter.setAttribute('aria-valuenow',String(Math.round(percent)))});
+splitter.addEventListener('pointerup',()=>{dragging=false;workbench.classList.remove('resizing')});
+splitter.addEventListener('keydown',event=>{if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;event.preventDefault();const current=parseFloat(getComputedStyle(workbench).getPropertyValue('--chat-width'))||43,next=Math.max(32,Math.min(62,current+(event.key==='ArrowRight'?2:-2)));workbench.style.setProperty('--chat-width',next+'%');splitter.setAttribute('aria-valuenow',String(Math.round(next)))});
+</script>
+</body>
+</html>
