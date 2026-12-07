@@ -20,6 +20,8 @@ let ensurePromise = null;
 // 优先级：PATH 上的 dsh（npm 全局安装）→ 官网 Windows 桌面版内置 CLI → npx 缓存安装。
 let dshInvocation = null;
 let dshInvocationAt = 0;
+let sharedManagerPromise = null;
+let sharedManagerError = '';
 // 编辑器标签页模式：当前打开的 DSH 标签页 panel（未打开时为 null）。
 let activeTab = null;
 // 等待 DSH WebView 通用插件桥接请求的回执。
@@ -554,6 +556,134 @@ async function registerWorkspace() {
 // =====================================================================
 
 const AUTH_PROXY_STATE_KEY = 'dsh.webAuth.tokenCache';
+const SHARED_MANAGER_URL = 'http://127.0.0.1:3081';
+
+function sharedManagerHome() {
+  const root = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(root, 'DeepSeekHarness', 'shared-manager');
+}
+
+function usesSharedManager() {
+  try {
+    const target = new URL(getUrl());
+    return ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(target.hostname)
+      && Number(target.port || 80) === 3080 && (target.pathname === '' || target.pathname === '/');
+  } catch { return false; }
+}
+
+function sharedManagerRequest(route, method, key, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? '' : JSON.stringify(body);
+    const req = http.request({
+      hostname: '127.0.0.1', port: 3081, path: route, method,
+      headers: {
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {})
+      }
+    }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        let data;
+        try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error(typeof data.error === 'string' ? data.error : `共享管理器请求失败（HTTP ${res.statusCode}）`));
+        } else resolve(data);
+      });
+    });
+    req.on('error', reject);
+    req.setTimeout(method === 'GET' ? 1000 : 75000, () => req.destroy(new Error('共享管理器请求超时')));
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function resolveNodeExecutable(invocation) {
+  const candidates = [];
+  if (invocation && typeof invocation.cmd === 'string' && path.isAbsolute(invocation.cmd)) {
+    candidates.push(path.join(path.dirname(invocation.cmd), 'node.exe'));
+  }
+  for (const directory of String(process.env.PATH || '').split(path.delimiter)) {
+    if (directory) candidates.push(path.join(directory, 'node.exe'));
+  }
+  if (/^node(?:\.exe)?$/i.test(path.basename(process.execPath))) candidates.push(process.execPath);
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  return found || null;
+}
+
+async function ensureSharedManagerReady(invocation) {
+  try {
+    const health = await sharedManagerRequest('/health', 'GET');
+    if (health.ok) return;
+  } catch { /* Start the singleton below. */ }
+  const managerPath = path.join(__dirname, 'shared-manager.js');
+  if (!fs.existsSync(managerPath)) throw new Error('插件包缺少共享管理器文件');
+  fs.mkdirSync(sharedManagerHome(), { recursive: true });
+  const node = resolveNodeExecutable(invocation);
+  if (!node) throw new Error('未找到 Node.js，无法启动共享 DSH 管理器');
+  const service = spawn(node, [managerPath], {
+    cwd: sharedManagerHome(), detached: true, windowsHide: true,
+    stdio: 'ignore', env: process.env
+  });
+  let spawnError = null;
+  service.once('error', (error) => { spawnError = error; });
+  service.unref();
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    try {
+      const health = await sharedManagerRequest('/health', 'GET');
+      if (health.ok) return;
+    } catch { /* Still starting. */ }
+    if (spawnError) throw new Error(`共享 DSH 管理器无法启动：${spawnError.message}`);
+  }
+  throw new Error('共享 DSH 管理器启动超时');
+}
+
+async function requestSharedDshSession(restart = false) {
+  if (sharedManagerPromise && !restart) return sharedManagerPromise;
+  sharedManagerPromise = (async () => {
+    const invocation = dshInvocation || await resolveDshInvocation();
+    if (!invocation) throw new Error('未找到 dsh 命令，请检查 DSH 是否已安装');
+    await ensureSharedManagerReady(invocation);
+    const keyPath = path.join(sharedManagerHome(), 'manager.key');
+    const key = (await fs.promises.readFile(keyPath, 'utf8')).trim();
+    if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('共享管理器凭证无效');
+    const request = {
+      command: invocation.cmd,
+      prefix: Array.isArray(invocation.prefix) ? invocation.prefix : [],
+      cwd: getWorkspaceDir()
+    };
+    const response = await sharedManagerRequest(restart ? '/v1/restart' : '/v1/session', 'POST', key, request);
+    const authUrl = typeof response.url === 'string' ? response.url : '';
+    if (!authUrl || !(isSharedDshAuthUrl(authUrl) || isSameDshUrl(authUrl))) {
+      throw new Error('共享管理器没有返回有效的本机 DSH 会话');
+    }
+    if (gContext) await gContext.globalState.update(AUTH_PROXY_STATE_KEY, undefined);
+    learnDshToken(authUrl, { persist: false });
+    sharedManagerError = '';
+    return authUrl;
+  })().finally(() => { sharedManagerPromise = null; });
+  return sharedManagerPromise;
+}
+
+function isSameDshUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' && url.port === '3080' && ['127.0.0.1', 'localhost'].includes(url.hostname)
+      && (url.pathname === '' || url.pathname === '/') && !url.username && !url.password;
+  } catch { return false; }
+}
+
+function isSharedDshAuthUrl(value) {
+  if (!isSameDshUrl(value)) return false;
+  try {
+    const url = new URL(value);
+    const tokens = url.searchParams.getAll('token');
+    return tokens.length === 1 && /^[A-Za-z0-9_.-]{16,}$/.test(tokens[0]);
+  } catch { return false; }
+}
 
 /**
  * dshPanel.url 是否指向回环地址（以扩展宿主视角）。
@@ -644,14 +774,14 @@ function setDshAuthCapable(value) {
   }
 }
 
-function learnDshToken(tokenOrUrl) {
+function learnDshToken(tokenOrUrl, options = {}) {
   const token = extractTokenParam(tokenOrUrl);
   if (!token) return false;
   dshLaunchToken = token;
   if (dshAuthCapable !== true) {
     setDshAuthCapable(true);
   }
-  if (gContext) {
+  if (gContext && options.persist !== false) {
     gContext.globalState.update(AUTH_PROXY_STATE_KEY, {
       target: getUrl(),
       token: token,
@@ -1174,14 +1304,14 @@ function maybeGuideAuth(isTab) {
   lastAuthPromptAt = now;
   const hasProxy = !!authProxy; // 无代理 = 真远程/非回环：给浏览器认证出路
   const actions = hasProxy
-    ? ['重启并自动认证（推荐）', '粘贴认证链接']
-    : ['在浏览器中打开（携带令牌）', '粘贴认证链接'];
+    ? ['重启共享 DSH']
+    : ['在浏览器中打开'];
   const message = hasProxy
-    ? '新版 dsh web 启用了浏览器认证，当前实例不是由本窗口启动，无法静默认证。'
-    : '新版 dsh web 需要浏览器认证，当前 Remote/非回环场景无法在面板内自动代理认证。';
+    ? '共享 DSH 自动认证失败，可重启共享实例后重试。'
+    : '当前 Remote/非回环连接无法通过本机共享管理器自动认证。';
   vscode.window.showWarningMessage(message, ...actions).then(async (choice) => {
     if (!choice) return;
-    if (choice === '重启并自动认证（推荐）') {
+    if (choice === '重启共享 DSH') {
       const ok = await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
         title: '正在重启 dsh web 以完成自动认证…',
@@ -1202,17 +1332,6 @@ function maybeGuideAuth(isTab) {
       await vscode.commands.executeCommand('dshPanel.openInBrowser');
       lastAuthPromptAt = 0;
       // 浏览器完成认证后，用户可手动刷新面板查看（真远程面板仍无法带 Cookie）。
-    } else if (choice === '粘贴认证链接') {
-      const input = await vscode.window.showInputBox({
-        prompt: '粘贴 dsh web 启动时打印的认证链接（形如 http://127.0.0.1:3080/?token=…，整行粘贴即可）',
-        ignoreFocusOut: true
-      });
-      if (input && learnDshToken(input)) {
-        lastAuthPromptAt = 0;
-        await (authProxy && authProxy.waitAuthed(8000));
-        if (isTab && tabReloadFn) tabReloadFn();
-        else if (activeView) render(activeView);
-      }
     }
   });
 }
@@ -1413,6 +1532,19 @@ async function ensureRunning() {
   const url = getUrl();
   const autoStart = cfg().get('dshPanel.autoStart', true);
 
+  if (usesSharedManager()) {
+    try {
+      if (!dshInvocation && !(await ensureDshInstalled())) return false;
+      const authUrl = await requestSharedDshSession(false);
+      if (!isSharedDshAuthUrl(authUrl)) setDshAuthCapable(false);
+      return true;
+    } catch (error) {
+      sharedManagerError = error && error.message ? error.message : String(error);
+      console.error('[DeepSeek Harness] 共享管理器连接失败：' + sharedManagerError);
+      return false;
+    }
+  }
+
   if (await checkUrl(url)) {
     return true; // 已有服务，直接复用
   }
@@ -1560,6 +1692,22 @@ function freePort(port) {
  */
 async function restartDsh() {
   const url = getUrl();
+  if (usesSharedManager()) {
+    try {
+      const authUrl = await requestSharedDshSession(true);
+      if (!isSharedDshAuthUrl(authUrl)) setDshAuthCapable(false);
+      const proxy = await ensureAuthProxy();
+      if (proxy && isSharedDshAuthUrl(authUrl)) {
+        await proxy.waitAuthed(8000);
+        return proxy.hasCookieForBase() && (await proxy.probeSelf(4000)) === 200;
+      }
+      return await checkUrl(url);
+    } catch (error) {
+      sharedManagerError = error && error.message ? error.message : String(error);
+      console.error('[DeepSeek Harness] 共享 DSH 重启失败：' + sharedManagerError);
+      return false;
+    }
+  }
   // 1. 结束本窗口启动的 dsh 进程树。
   if (managedChild) {
     killTree(managedChild);
@@ -1953,7 +2101,7 @@ function escapeHtml(s) {
 }
 
 // =====================================================================
-// DSH 配套插件自动安装/管理。
+// DSH 独立插件通信。
 // VS Code 宿主只提供通用 request/response 中继；引用插入与文件拖放由独立的
 // dsh-vscode-bridge Cordis 插件处理，避免依赖旧的 textarea 定位插件。
 // =====================================================================
@@ -1965,8 +2113,6 @@ const FILE_LINK_PLUGIN_NAME = 'dsh-vscode-file-links';
 const OPEN_EXTERNAL_PLUGIN_NAME = 'dsh-vscode-open-external';
 // 可复用的 DSH Cordis 插件：通用宿主桥接、多引用和文件拖放。
 const VSCODE_BRIDGE_PLUGIN_NAME = 'dsh-vscode-bridge';
-// 插件源码所在目录（打包进 .vsix，运行时按单一源头读取，避免模板字面量转义问题）。
-const BUNDLED_PLUGINS_DIR = 'dsh-plugins';
 // DSH 页面（iframe）与 webview 之间的握手 / 转发协议标识。
 const VSCODE_HOST_ID = 'dsh-vscode-host';
 const FILE_LINK_PLUGIN_SOURCE = 'dsh-vscode-file-links';
@@ -1978,235 +2124,6 @@ const FILE_LINK_ACTION_KEY = 'dshPanel.workspaceFileLinkAction';
 const FILE_LINK_ACTIONS = ['revealAndOpen', 'revealOnly', 'off'];
 // Copilot 桥接的「条目 ↔ DSH 在册模型」漂移自检是否已有结论（见 checkDshModelDrift）。
 let dshModelDriftChecked = false;
-
-function dshHomeDir() {
-  return process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
-}
-
-function dshWebProfileDir() {
-  return path.join(dshHomeDir(), 'profiles', 'web');
-}
-
-async function readJsonFile(file) {
-  try {
-    return JSON.parse(await fs.promises.readFile(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-async function writeJsonFile(file, obj) {
-  await fs.promises.writeFile(file, JSON.stringify(obj, null, 2) + '\n', 'utf8');
-}
-
-/**
- * 幂等：确保 profile 的 package.json 声明该插件（dependencies + dsh.profile.bundles）。
- * @param {string|null} versionSpec 依赖版本范围或 profile 相对的 file: 地址；传 null 表示不写入 dependencies。
- */
-async function ensureProfileDeclaration(profileDir, plugin, versionSpec) {
-  const pkgFile = path.join(profileDir, 'package.json');
-  const pkg = (await readJsonFile(pkgFile)) || { name: 'dsh-profile-web', private: true, dependencies: {}, dsh: { profile: { bundles: [] } } };
-  pkg.dependencies = pkg.dependencies || {};
-  pkg.dsh = pkg.dsh || {};
-  pkg.dsh.profile = pkg.dsh.profile || {};
-  pkg.dsh.profile.bundles = pkg.dsh.profile.bundles || [];
-  let changed = false;
-  if (versionSpec !== null && pkg.dependencies[plugin] !== versionSpec) {
-    pkg.dependencies[plugin] = versionSpec;
-    changed = true;
-  }
-  if (!pkg.dsh.profile.bundles.includes(plugin)) {
-    pkg.dsh.profile.bundles.push(plugin);
-    changed = true;
-  }
-  if (changed) await writeJsonFile(pkgFile, pkg);
-  return changed;
-}
-
-/** 读取已安装插件版本；未安装返回 null。 */
-async function installedPluginVersion(profileDir, plugin) {
-  const pkg = await readJsonFile(path.join(profileDir, 'node_modules', plugin, 'package.json'));
-  return pkg && pkg.version ? pkg.version : null;
-}
-
-/**
- * 读取随扩展分发的内置插件文件（相对路径 → 内容）。
- * 插件源码以真实文件形式放在 dsh-plugins/ 目录里（而非扩展内的模板字面量），
- * 避免正则反斜杠被模板转义折叠这类问题，也让插件可以单独语法检查。
- * @param {string} name 插件包名（= dsh-plugins/ 下的目录名）
- * @returns {Record<string, string>} 相对路径 → 文件内容
- */
-function readBundledPluginFiles(name) {
-  const base = path.join(__dirname, BUNDLED_PLUGINS_DIR, name);
-  const rels = ['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'];
-  for (const optional of ['README.md', 'LICENSE']) {
-    if (fs.existsSync(path.join(base, optional))) rels.push(optional);
-  }
-  const files = {};
-  for (const rel of rels) {
-    files[rel] = fs.readFileSync(path.join(base, rel), 'utf8');
-  }
-  return files;
-}
-
-/** 统一 WebView 兼容 bundle 的文件清单（package.json 是版本号的单一来源）。 */
-function webviewCompatPluginFiles() {
-  return readBundledPluginFiles(WEBVIEW_COMPAT_PLUGIN_NAME);
-}
-
-function webviewCompatPluginVersion() {
-  try {
-    return JSON.parse(webviewCompatPluginFiles()['package.json']).version || '0.0.0';
-  } catch {
-    return '0.0.0';
-  }
-}
-
-/** 确保统一 WebView 兼容 bundle 已落盘并登记到 web profile。 */
-async function ensureWebviewCompatPlugin(profileDir) {
-  try {
-    const version = webviewCompatPluginVersion();
-    const installed = await installedPluginVersion(profileDir, WEBVIEW_COMPAT_PLUGIN_NAME);
-    if (installed === version) {
-      await ensureProfileDeclaration(profileDir, WEBVIEW_COMPAT_PLUGIN_NAME, null);
-      return false;
-    }
-    const files = webviewCompatPluginFiles();
-    const base = path.join(profileDir, 'node_modules', WEBVIEW_COMPAT_PLUGIN_NAME);
-    for (const rel of Object.keys(files)) {
-      const dest = path.join(base, rel);
-      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-      await fs.promises.writeFile(dest, files[rel], 'utf8');
-    }
-    await ensureProfileDeclaration(profileDir, WEBVIEW_COMPAT_PLUGIN_NAME, null);
-    return true;
-  } catch (e) {
-    console.error(`[DeepSeek Harness] 安装内置 WebView 兼容插件 ${WEBVIEW_COMPAT_PLUGIN_NAME} 失败：`, e);
-    vscode.window.showWarningMessage(`安装 DSH WebView 兼容插件失败：${e.message}`);
-    return false;
-  }
-}
-
-// 保留按功能拆分的测试入口；这些入口都读取或部署同一个 bundle。
-function clipboardPluginFiles() { return webviewCompatPluginFiles(); }
-function clipboardPluginVersion() { return webviewCompatPluginVersion(); }
-async function ensureClipboardPlugin(profileDir) { return ensureWebviewCompatPlugin(profileDir); }
-function fileLinkPluginFiles() { return webviewCompatPluginFiles(); }
-function fileLinkPluginVersion() { return webviewCompatPluginVersion(); }
-async function ensureFileLinkPlugin(profileDir) { return ensureWebviewCompatPlugin(profileDir); }
-function openExternalPluginFiles() { return webviewCompatPluginFiles(); }
-function openExternalPluginVersion() { return webviewCompatPluginVersion(); }
-async function ensureOpenExternalPlugin(profileDir) { return ensureWebviewCompatPlugin(profileDir); }
-/** 删除 profile 中未受 pnpm 管理的旧插件副本；只操作 node_modules 下的精确包目录。 */
-async function removeUnmanagedProfilePackage(profileDir, packageName) {
-  const nodeModulesDir = path.resolve(profileDir, 'node_modules');
-  const packageDir = path.resolve(nodeModulesDir, packageName);
-  if (!isInsideFolder(packageDir, nodeModulesDir) || packageDir === nodeModulesDir) {
-    throw new Error(`拒绝删除 profile 外部的插件路径：${packageDir}`);
-  }
-
-  try {
-    await fs.promises.lstat(packageDir);
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return false;
-    throw error;
-  }
-
-  const manifest = await readJsonFile(path.join(packageDir, 'package.json'));
-  if (!manifest || manifest.name !== packageName) {
-    throw new Error(`profile 中的 ${packageName} 不是预期插件包，已保留该目录。`);
-  }
-
-  // fs.rm 对符号链接仅移除链接本身，不递归删除其目标。
-  await fs.promises.rm(packageDir, { recursive: true, force: true });
-  return true;
-}
-
-/** 确保 DSH Cordis bridge 位于本地 bundle，并由 DSH/pnpm 正式安装到 web profile。 */
-async function ensureVscodeBridgePlugin(profileDir, forceProfileSync = false) {
-  try {
-    const files = readBundledPluginFiles(VSCODE_BRIDGE_PLUGIN_NAME);
-    const localBundle = path.join(dshHomeDir(), 'local-bundles', VSCODE_BRIDGE_PLUGIN_NAME);
-    let changed = false;
-    for (const [rel, content] of Object.entries(files)) {
-      const dest = path.join(localBundle, rel);
-      const current = await fs.promises.readFile(dest, 'utf8').catch(() => null);
-      if (current === content) continue;
-      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-      await fs.promises.writeFile(dest, content, 'utf8');
-      changed = true;
-    }
-    const dependency = `file:${path.resolve(localBundle).replace(/\\/g, '/')}`;
-    const declarationChanged = await ensureProfileDeclaration(profileDir, VSCODE_BRIDGE_PLUGIN_NAME, dependency);
-    if (declarationChanged) changed = true;
-
-    const lockFile = path.join(profileDir, 'pnpm-lock.yaml');
-    const lockBefore = await fs.promises.readFile(lockFile, 'utf8').catch(() => '');
-    const installedManifest = await readJsonFile(path.join(profileDir, 'node_modules', VSCODE_BRIDGE_PLUGIN_NAME, 'package.json'));
-    const bundledManifest = JSON.parse(files['package.json']);
-    const needsProfileSync = changed || declarationChanged || forceProfileSync ||
-      !lockBefore.includes(VSCODE_BRIDGE_PLUGIN_NAME) ||
-      !installedManifest || installedManifest.version !== bundledManifest.version;
-
-    if (!needsProfileSync) return false;
-
-    // 删除此前被扩展直接复制、但 pnpm-lock 未登记的 node_modules 副本，避免它遮蔽正式安装。
-    if (!lockBefore.includes(VSCODE_BRIDGE_PLUGIN_NAME)) {
-      if (await removeUnmanagedProfilePackage(profileDir, VSCODE_BRIDGE_PLUGIN_NAME)) changed = true;
-    }
-
-    const invocation = dshInvocation || await resolveDshInvocation();
-    if (!invocation) throw new Error('未找到可运行的 DSH CLI，无法安装 web profile 插件。');
-    const prefix = Array.isArray(invocation.prefix) ? invocation.prefix : [];
-    await runCommandOutput(invocation.cmd, [...prefix, 'plugin', '--profile', 'web', 'install'], 120000);
-
-    const listing = await runCommandOutput(
-      invocation.cmd,
-      [...prefix, 'plugin', '--profile', 'web', 'list', '--depth=0'],
-      30000,
-    );
-    if (!listing.includes(VSCODE_BRIDGE_PLUGIN_NAME)) {
-      throw new Error('DSH 插件管理器安装后仍未识别 dsh-vscode-bridge。');
-    }
-    const lockAfter = await fs.promises.readFile(lockFile, 'utf8').catch(() => '');
-    const installedAfter = await readJsonFile(path.join(profileDir, 'node_modules', VSCODE_BRIDGE_PLUGIN_NAME, 'package.json'));
-    if (!lockAfter.includes(VSCODE_BRIDGE_PLUGIN_NAME) || installedAfter?.version !== bundledManifest.version) {
-      throw new Error('DSH 插件管理器安装结果与 profile lockfile 不一致。');
-    }
-    return true;
-  } catch (e) {
-    console.error(`[DeepSeek Harness] 安装 DSH Cordis bridge ${VSCODE_BRIDGE_PLUGIN_NAME} 失败：`, e);
-    vscode.window.showWarningMessage(`安装 DSH 引用与拖放插件 ${VSCODE_BRIDGE_PLUGIN_NAME} 失败：${e.message}`);
-    return null;
-  }
-}
-
-/** 从 web profile 的启用 bundle 中停用旧专用插件，保留其依赖和文件。 */
-async function removeLegacyProfileBundles(profileDir, additionalBundles = []) {
-  const pkgFile = path.join(profileDir, 'package.json');
-  const pkg = await readJsonFile(pkgFile);
-  if (!pkg) return false;
-  const legacy = new Set([
-    'dsh-drop-caret',
-    'dsh-vscode-reference-sync',
-    'dsh-webview-clipboard',
-    'dsh-vscode-open-external',
-    'dsh-vscode-file-links',
-    ...additionalBundles
-  ]);
-  let changed = false;
-  const bundles = pkg.dsh && pkg.dsh.profile && pkg.dsh.profile.bundles;
-  if (Array.isArray(bundles)) {
-    const next = bundles.filter((name) => !legacy.has(name));
-    if (next.length !== bundles.length) {
-      pkg.dsh.profile.bundles = next;
-      changed = true;
-    }
-  }
-  if (!changed) return false;
-  await writeJsonFile(pkgFile, pkg);
-  return true;
-}
 
 /**
  * 工作区文件链接的点击行为配置。
@@ -2271,37 +2188,6 @@ async function sendDshPluginRequest(target, pluginId, method, payload, timeoutMs
       if (!queued) finish(new Error('DSH 面板尚未就绪，请刷新面板后重试。'));
     }, () => finish(new Error('无法向 DSH 面板发送插件请求。')));
   });
-}
-
-/**
- * 确保 DSH web profile 已声明本扩展依赖的 Cordis 插件。
- * @returns {Promise<boolean>} 本次是否发生了新增/升级安装（true 时通常需重启 dsh web 生效）。
- */
-async function ensureDshPlugins() {
-  const profileDir = dshWebProfileDir();
-  try {
-    let changed = false;
-    const webviewCompatEnabled =
-      cfg().get('dshPanel.installClipboardPlugin', true) === true ||
-      cfg().get('dshPanel.installOpenExternalPlugin', true) === true ||
-      fileLinkAction() !== 'off';
-    const legacyChanged = await removeLegacyProfileBundles(
-      profileDir,
-      webviewCompatEnabled ? [] : [WEBVIEW_COMPAT_PLUGIN_NAME],
-    );
-    if (legacyChanged) changed = true;
-    if (webviewCompatEnabled && await ensureWebviewCompatPlugin(profileDir)) {
-      changed = true;
-    }
-    const bridgeChanged = await ensureVscodeBridgePlugin(profileDir, legacyChanged);
-    if (bridgeChanged === null) return changed;
-    if (bridgeChanged) changed = true;
-    return changed;
-  } catch (e) {
-    console.error(`[DeepSeek Harness] 安装 DSH 配套插件失败：`, e);
-    vscode.window.showWarningMessage(`安装 DSH 配套插件失败：${e.message}`);
-    return false;
-  }
 }
 
 /**
@@ -2524,7 +2410,7 @@ function getTabDisplayUrl(displayUrl) {
 }
 
 /**
- * 准备面板内容 HTML：确保 dsh 已安装、配套插件在位、服务就绪，
+ * 准备面板内容 HTML：确保 dsh 已安装、服务就绪，
  * 返回 iframe HTML 或错误。侧边栏视图与编辑器标签页共用。
  * @param {boolean} [isTab] 是否为标签页模式（标签页用不同 origin 以与侧边栏隔离）。
  * @returns {Promise<{ok: true, html: string} | {ok: false, kind: 'not-installed'|'unreachable'|'unloadable'|'unauthorized', reason: string}>}
@@ -2542,19 +2428,14 @@ async function preparePanelHtml(isTab) {
     };
   }
 
-  // 自动部署通用 DSH Cordis bridge，旧的 drop-caret 专用插件会停用。
-  const pluginInstalled = await ensureDshPlugins();
-  if (pluginInstalled && (await checkUrl(getUrl()))) {
-    // 服务已在运行但插件刚装上，需重启 dsh web 才加载。
-    vscode.window.showInformationMessage('已部署或更新 DSH 配套插件（引用与拖放桥接），请点击面板顶部的「重启 dsh web」使其生效。');
-  }
-
   const ok = await ensureRunningOnce();
   if (!ok) {
     return {
       ok: false,
       kind: 'unreachable',
-      reason: `无法连接 ${getUrl()}，且自动启动未成功（或已关闭自动启动）。`
+      reason: usesSharedManager() && sharedManagerError
+        ? `共享 DSH 管理器启动失败：${sharedManagerError}`
+        : `无法连接 ${getUrl()}，且自动启动未成功（或已关闭自动启动）。`
     };
   }
 
@@ -2573,10 +2454,8 @@ async function preparePanelHtml(isTab) {
       ok: false,
       kind: 'unauthorized',
       reason: hasProxy
-        ? 'dsh web 新版启用了浏览器认证，当前实例不是由本窗口启动，无法静默认证。' +
-          '点击面板顶部的「重启 dsh web」，由扩展接管并自动完成认证。'
-        : 'dsh web 新版需要浏览器认证，当前 Remote/非回环场景无法在面板内自动代理认证。' +
-          '请查看通知：在浏览器中打开携带令牌的链接完成认证，或粘贴 dsh web 打印的认证链接。'
+        ? '共享管理器自动认证未成功，请重启共享 DSH 后重试。'
+        : '当前 Remote/非回环连接无法通过本机共享管理器自动认证。'
     };
   }
   try {
@@ -4170,7 +4049,7 @@ async function authStatusText() {
     return '已认证（' + mode + '受管代理 ' + s.proxy + '）';
   }
   if (!s.tokenKnown) {
-    return '未认证（尚未捕获 dsh 启动令牌；若 dsh 正在运行且返回 401，请重启 dsh web 由扩展接管）';
+    return '未认证（共享管理器尚未取得 DSH 启动凭证）';
   }
   return '令牌已捕获，Cookie 换发中/失败（' + mode + '受管代理 ' + s.proxy + '）';
 }
@@ -4333,7 +4212,7 @@ function activate(context) {
       if (target.unauthorized) {
         maybeGuideAuth(false);
         view.description = '等待认证';
-        view.webview.html = buildErrorHtml('dsh web 需要浏览器认证，且当前实例无法静默认证。请查看通知提示完成接管或粘贴认证链接。');
+        view.webview.html = buildErrorHtml('共享 DSH 自动认证失败，请点击面板顶部的「重启共享 DSH」重试。');
         return;
       }
       view.description = getUrl();
@@ -4459,6 +4338,10 @@ module.exports = { activate, deactivate };
 
 // 仅供测试钩子使用（打包体积无影响；运行时行为不变）。
 module.exports.__internals = {
+  usesSharedManager,
+  isSameDshUrl,
+  isSharedDshAuthUrl,
+  requestSharedDshSession,
   createAuthProxy,
   ensureAuthProxy,
   learnDshToken,
@@ -4467,22 +4350,10 @@ module.exports.__internals = {
   normAuthority,
   startDshAndWaitReady,
   WEBVIEW_COMPAT_PLUGIN_NAME,
-  webviewCompatPluginFiles,
-  webviewCompatPluginVersion,
-  ensureWebviewCompatPlugin,
-  clipboardPluginFiles,
-  clipboardPluginVersion,
-  ensureClipboardPlugin,
   CLIPBOARD_PLUGIN_NAME,
   CLIPBOARD_PLUGIN_SOURCE,
-  fileLinkPluginFiles,
-  fileLinkPluginVersion,
-  ensureFileLinkPlugin,
   FILE_LINK_PLUGIN_NAME,
   fileLinkAction,
-  openExternalPluginFiles,
-  openExternalPluginVersion,
-  ensureOpenExternalPlugin,
   OPEN_EXTERNAL_PLUGIN_NAME,
   OPEN_EXTERNAL_PLUGIN_SOURCE,
   buildIframeHtml,

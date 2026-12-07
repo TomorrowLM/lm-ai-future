@@ -66,9 +66,12 @@ os.homedir = () => tmpHome;
 
 const ext = require(path.join(__dirname, '..', 'extension.js'));
 const I = ext.__internals;
+const compatDir = path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat');
+const compatFiles = () => Object.fromEntries(['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'].map(rel => [rel, fs.readFileSync(path.join(compatDir, rel), 'utf8')]));
+
 
 const DSH_ORIGIN = 'http://127.0.0.1:3080';
-const PLUGIN_SRC_FILE = path.join(__dirname, '..', 'dsh-plugins', 'dsh-vscode-webview-compat', 'lib', 'client.js');
+const PLUGIN_SRC_FILE = path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat', 'lib', 'client.js');
 
 /** 把插件 client.js 装进一个 vm「DSH 页面域」。 */
 function makePageRealm() {
@@ -122,7 +125,7 @@ function makePageRealm() {
 (async function run() {
   console.log('[1] 内置插件文件与声明');
   {
-    const files = I.openExternalPluginFiles();
+    const files = compatFiles();
     ok(Object.keys(files).length === 4, '包含 package.json / cordis.patch.yml / lib/index.js / lib/client.js');
     const pkg = JSON.parse(files['package.json']);
     ok(pkg.name === I.WEBVIEW_COMPAT_PLUGIN_NAME, '统一 bundle package.json name 正确');

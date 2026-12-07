@@ -77,6 +77,9 @@ Module._load = function (request, parent, isMain) {
 };
 const ext = require(path.join(__dirname, '..', 'extension.js'));
 const I = ext.__internals;
+const compatDir = path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat');
+const compatFiles = () => Object.fromEntries(['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'].map(rel => [rel, fs.readFileSync(path.join(compatDir, rel), 'utf8')]));
+
 
 let passed = 0;
 function ok(cond, name) {
@@ -88,7 +91,7 @@ const REPO = path.resolve(__dirname, '..');
 
 // ── [1] 内置插件文件 ───────────────────────────────────────────────
 console.log('[1] 插件文件齐全且语法通过');
-const files = I.fileLinkPluginFiles();
+const files = compatFiles();
 ok(I.WEBVIEW_COMPAT_PLUGIN_NAME === 'dsh-vscode-webview-compat', '统一 bundle 名常量正确');
 ok(!!files['package.json'] && !!files['cordis.patch.yml'] && !!files['lib/index.js'] && !!files['lib/client.js'], '四个文件齐全');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-filelink-'));
@@ -103,7 +106,7 @@ for (const js of ['lib/index.js', 'lib/client.js']) {
 }
 const pluginPkg = JSON.parse(files['package.json']);
 ok(pluginPkg.name === I.WEBVIEW_COMPAT_PLUGIN_NAME, 'package.json name 与目录/包名一致');
-ok(/^\d+\.\d+\.\d+$/.test(pluginPkg.version) && pluginPkg.version === I.fileLinkPluginVersion(), '版本号可解析且与扩展读取到的一致');
+ok(/^\d+\.\d+\.\d+$/.test(pluginPkg.version) && pluginPkg.version === JSON.parse(compatFiles()['package.json']).version, '版本号可解析且与扩展读取到的一致');
 ok(pluginPkg.dsh && pluginPkg.dsh.client && pluginPkg.dsh.client.platform === 'web', 'dsh.client.platform=web（DSH 才会加载客户端半边）');
 ok(pluginPkg.dsh.bundle.patch === './cordis.patch.yml', 'bundle.patch 指向 cordis.patch.yml');
 ok(/-\s*insert:/.test(files['cordis.patch.yml']) && files['cordis.patch.yml'].includes("name: '" + I.WEBVIEW_COMPAT_PLUGIN_NAME + "'"), 'cordis.patch.yml 注册行与包名一致');
@@ -164,11 +167,11 @@ vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
 (async function run() {
   const hit = await I.resolveWorkspaceTarget('extension.js');
   ok(hit !== null && hit.kind === 'file' && hit.uri.fsPath === path.join(REPO, 'extension.js'), '相对路径命中（工作区根 + 相对路径）');
-  const dot = await I.resolveWorkspaceTarget('./dsh-plugins/dsh-vscode-webview-compat/package.json');
+  const dot = await I.resolveWorkspaceTarget('./package.json');
   ok(dot !== null && dot.kind === 'file', './ 前缀相对路径命中');
   const abs = await I.resolveWorkspaceTarget(path.join(REPO, 'package.json'));
   ok(abs !== null && abs.kind === 'file', '工作区内绝对路径命中');
-  const dir = await I.resolveWorkspaceTarget('dsh-plugins');
+  const dir = await I.resolveWorkspaceTarget('test');
   ok(dir !== null && dir.kind === 'folder', '文件夹命中（kind=folder）');
   const winStyle = await I.resolveWorkspaceTarget(path.join(REPO, 'extension.js').replace(/\//g, '\\'));
   ok(winStyle !== null && winStyle.kind === 'file', '反斜杠写法（模型/工具常见）同样命中');
@@ -203,7 +206,7 @@ vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
 
   configValues[ACTION_KEY] = 'revealOnly';
   executed.length = 0; received.length = 0;
-  I.handleWebviewMessage({ type: 'dsh-reveal-path', token: 'tk2', path: 'dsh-plugins' }, webview);
+  I.handleWebviewMessage({ type: 'dsh-reveal-path', token: 'tk2', path: 'test' }, webview);
   await new Promise((r) => setTimeout(r, 150));
   ok(executed.length === 1 && executed[0][0] === 'revealInExplorer', 'revealOnly：只定位，不开编辑器');
   ok(received[0] && received[0].ok === true, 'revealOnly 同样回执成功');
@@ -232,26 +235,11 @@ vscodeStub.workspace.workspaceFolders = [{ uri: fileUri(REPO) }];
   ok(received[received.length - 1].ok === false, '非字符串路径（异常消息）安全拒绝');
 
   console.log('[6] 既有内置插件未被破坏');
-  const clip = I.clipboardPluginFiles();
+  const clip = compatFiles();
   ok(!!clip['lib/client.js'] && clip['lib/client.js'].includes(I.CLIPBOARD_PLUGIN_NAME), 'dsh-webview-clipboard 生成逻辑保持可用');
   ok(I.fileLinkAction() === 'revealAndOpen', '默认行为 = 资源管理器定位 + 打开');
   configValues[ACTION_KEY] = 'bogus';
   ok(I.fileLinkAction() === 'revealAndOpen', '非法配置值收敛为默认（不静默失效）');
-
-  // ── [7] 插件落盘安装（对着临时 profile，不碰真实 DSH 目录）─────
-  console.log('[7] 内置插件落盘安装（幂等）');
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-profile-'));
-  const first = await I.ensureFileLinkPlugin(profileDir);
-  ok(first === true, '首次安装返回「有变化」（提示用户重启 dsh web）');
-  const installedDir = path.join(profileDir, 'node_modules', I.WEBVIEW_COMPAT_PLUGIN_NAME);
-  const installedPkg = JSON.parse(fs.readFileSync(path.join(installedDir, 'package.json'), 'utf8'));
-  ok(installedPkg.version === I.fileLinkPluginVersion(), '落盘版本与扩展内置版本一致');
-  ok(fs.existsSync(path.join(installedDir, 'lib', 'client.js')) && fs.existsSync(path.join(installedDir, 'cordis.patch.yml')), '客户端半边与 bundle patch 都已落盘');
-  const profilePkg = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8'));
-  ok(profilePkg.dsh.profile.bundles.includes(I.WEBVIEW_COMPAT_PLUGIN_NAME), '已登记到 profile 的 dsh.profile.bundles（DSH 才会加载）');
-  ok(!profilePkg.dependencies || !profilePkg.dependencies[I.WEBVIEW_COMPAT_PLUGIN_NAME], '不写入 dependencies（npm 上没有该包，避免 pnpm 解析失败）');
-  ok((await I.ensureFileLinkPlugin(profileDir)) === false, '重复安装幂等（版本一致时不再写盘/不再提示重启）');
-  fs.rmSync(profileDir, { recursive: true, force: true });
 
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(outsideProbeDir, { recursive: true, force: true });

@@ -23,7 +23,7 @@ function ok(cond, name) {
 }
 
 const clientSource = fs.readFileSync(
-  path.join(__dirname, '..', 'dsh-plugins', 'dsh-vscode-webview-compat', 'lib', 'client.js'),
+  path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat', 'lib', 'client.js'),
   'utf8'
 );
 

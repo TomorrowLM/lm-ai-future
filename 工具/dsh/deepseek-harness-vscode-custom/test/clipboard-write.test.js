@@ -62,8 +62,11 @@ Module._load = function (request) {
 };
 const ext = require(path.join(__dirname, '..', 'extension.js'));
 const I = ext.__internals;
+const compatDir = path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat');
+const compatFiles = () => Object.fromEntries(['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'].map(rel => [rel, fs.readFileSync(path.join(compatDir, rel), 'utf8')]));
+
 const DSH_ORIGIN = 'http://127.0.0.1:3080';
-const CLIENT_JS = I.clipboardPluginFiles()['lib/client.js'];
+const CLIENT_JS = compatFiles()['lib/client.js'];
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 

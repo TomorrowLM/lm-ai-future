@@ -20,7 +20,8 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
   return origLoad.apply(this, arguments);
 };
-const { clipboardPluginFiles } = require(path.join(__dirname, '..', 'extension.js')).__internals;
+const compatDir = path.join(__dirname, '..', '..', '插件', 'dsh-vscode-webview-compat');
+const clipboardPluginFiles = () => ({ 'lib/client.js': require('fs').readFileSync(path.join(compatDir, 'lib', 'client.js'), 'utf8') });
 
 let passed = 0;
 function ok(cond, name) {

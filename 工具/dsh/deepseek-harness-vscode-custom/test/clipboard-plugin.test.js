@@ -25,7 +25,10 @@ Module._load = function (request, parent, isMain) {
   return origLoad.apply(this, arguments);
 };
 const ext = require(path.join(__dirname, '..', 'extension.js'));
-const { clipboardPluginFiles, CLIPBOARD_PLUGIN_NAME, WEBVIEW_COMPAT_PLUGIN_NAME } = ext.__internals;
+const CLIPBOARD_PLUGIN_NAME = 'dsh-webview-clipboard';
+const WEBVIEW_COMPAT_PLUGIN_NAME = 'dsh-vscode-webview-compat';
+const compatDir = path.join(__dirname, '..', '..', '插件', WEBVIEW_COMPAT_PLUGIN_NAME);
+const clipboardPluginFiles = () => Object.fromEntries(['package.json', 'cordis.patch.yml', 'lib/index.js', 'lib/client.js'].map(rel => [rel, fs.readFileSync(path.join(compatDir, rel), 'utf8')]));
 
 let passed = 0;
 function ok(cond, name) {

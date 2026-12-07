@@ -2,7 +2,9 @@
 
 > **LM Custom 本地定制版**：此目录保留 Vithrive 扩展主体，并使用独立扩展 ID `local.deepseek-harness-vscode-lm-custom`。新增通用命令 `dshPanel.sendPluginRequest`，通过独立 Cordis 插件 `dsh-vscode-bridge` 向 DSH 插件转发请求并返回回执；支持多个文件/源码范围引用、源码多选区和文件拖放。引用按顺序追加到草稿末尾，保留已有文字，不会自动发送消息。
 >
-> **LM Custom local fork**: This copy keeps the Vithrive extension and uses the separate extension ID `local.deepseek-harness-vscode-lm-custom`. It adds the generic `dshPanel.sendPluginRequest` command and deploys the standalone Cordis plugin `dsh-vscode-bridge` for multi-file/source references, multiple editor selections, and file drops. References append to the draft and preserve existing text; messages are never submitted automatically.
+> **LM Custom local fork**: This copy keeps the Vithrive extension and uses the separate extension ID `local.deepseek-harness-vscode-lm-custom`. It adds the generic `dshPanel.sendPluginRequest` command and communicates with the separately installed Cordis plugin `dsh-vscode-bridge` for multi-file/source references, multiple editor selections, and file drops. References append to the draft and preserve existing text; messages are never submitted automatically.
+
+两个 DSH 插件作为独立项目维护。使用前，将 `插件/dsh-vscode-bridge` 和 `插件/dsh-vscode-webview-compat` 分别安装到所用的 DSH profile，并重启对应的 DSH 服务。VS Code 扩展负责消息中继，不再自动安装插件。
 
 一个零依赖的 VS Code 扩展，把 **DeepSeek Harness (DSH)** 接入 VS Code 的两种形态：
 
@@ -80,7 +82,7 @@
 从 [官网](https://deepseek.com) 下载安装的 **DeepSeek Harness Windows 桌面版**是 Electron 应用，DSH 运行时内嵌在 `app.asar` 里、`dsh` 也不在 PATH 上，所以早期版本会把它误判成「未安装」。v1.0.1 起扩展会自动识别：
 
 - **安装位置**：优先读注册表卸载项的 `InstallLocation`（`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`，兼容机器级安装），再兜底常见的 `%LOCALAPPDATA%\Programs\DeepSeek Harness` 等目录；
-- **启动方式**：用桌面版自带的内置 CLI `<安装目录>\resources\runtime\cli\bin\dsh.cmd` 起一个 `dsh web` 实例（默认端口仍是 `dshPanel.port` = 3080），走的仍是 **web profile**——扩展部署通用 `dsh-vscode-bridge` 和统一 WebView 兼容插件 `dsh-vscode-webview-compat`；
+- **启动方式**：用桌面版自带的内置 CLI `<安装目录>\resources\runtime\cli\bin\dsh.cmd` 起一个 `dsh web` 实例（默认端口仍是 `dshPanel.port` = 3080），走的仍是 **web profile**——需要分别安装通用 `dsh-vscode-bridge` 和 WebView 兼容插件 `dsh-vscode-webview-compat`；
 - **认证**：桌面版 CLI 打印的启动链接里同样带令牌，扩展受管认证代理照旧无感完成浏览器认证；
 - **与桌面 App 的关系**：桌面 App 自己的后端固定为 `127.0.0.1:19387` + `desktop` profile，且带浏览器认证（令牌只经 Electron IPC 下发，外部无法复用），因此面板**不接管**桌面 App 正在运行的那个实例，而是用同一个 `~/.dsh` 起一个独立的 web 实例：**会话与凭据共享，插件/界面设置各自独立**——同一个会话在 App 与 VS Code 面板里都能看到；
 - **检测顺序**：`dshPanel.dshCommand`（或 PATH 上的 `dsh`）→ 桌面版内置 CLI → `npx` 缓存；也可把 `dshPanel.dshCommand` 直接填成内置 CLI 的完整路径来强制指定。
@@ -94,7 +96,7 @@
 - **工作区自动对接**：以 VS Code 当前工作区启动 dsh 并注册到 DSH 工作区列表（幂等，不覆盖你在 DSH 里的手动选择）；
 - **远程支持**：Remote-SSH / Dev Containers 下运行于服务器端，自动检测安装服务器端 dsh、经端口转发把面板接入本地 VS Code；
 - 面板按钮：刷新（不打断运行中的任务）/ 重启 dsh web / 在浏览器中打开；字号跟随 `editor.fontSize` 等比缩放（CSS zoom 实现，非整数倍缩放同样清晰）；
-- **发送多段选区 / 拖放文件到 DSH 对话框**（自动部署独立 Cordis 插件 `dsh-vscode-bridge`）：源码右键命令把一个或多个选区作为 `路径:行号` 引用追加到草稿；LM Markdown 等扩展也可调用通用命令 `dshPanel.sendPluginRequest`。从 VS Code 文件树拖入时引用原路径；从系统文件管理器拖入时，将文件快照保存到 DSH 会话工作区的 `.dsh-drop/<sessionId>/` 后插入引用。引用追加到输入框末尾，不自动发送。点击 DSH 对话中的外链在系统浏览器打开（配合 DSH 插件 `dsh-open-links`）。
+- **发送多段选区 / 拖放文件到 DSH 对话框**（需独立安装 Cordis 插件 `dsh-vscode-bridge`）：源码右键命令把一个或多个选区作为 `路径:行号` 引用追加到草稿；LM Markdown 等扩展也可调用通用命令 `dshPanel.sendPluginRequest`。从 VS Code 文件树拖入时引用原路径；从系统文件管理器拖入时，将文件快照保存到 DSH 会话工作区的 `.dsh-drop/<sessionId>/` 后插入引用。引用追加到输入框末尾，不自动发送。点击 DSH 对话中的外链在系统浏览器打开（配合 DSH 插件 `dsh-open-links`）。
 - **WebView 兼容功能（统一插件 `dsh-vscode-webview-compat`）**：一个 bundle 集中处理剪贴板中继、面板外链和工作区文件链接；通过现有设置分别启用或关闭各项功能。
 - **macOS 剪贴板快捷键修复**：统一插件修复 macOS 上面板内 ⌘C/⌘V/⌘X 失效的问题；跨平台剪贴板中继还会修复面板复制按钮无响应。
 - **点击对话里的工作区文件/文件夹链接 → 在 VS Code 资源管理器中定位并打开（v1.0.0 起）**：模型回答里的 `src/a.ts`、`docs/` 这类工作区相对路径链接，原本点击后会在 DSH 侧边栏打开；现在在面板内点击会改为在本窗口的**资源管理器**中定位并打开（文件同时打开编辑器，文件夹仅定位）。**前提**：目标必须位于当前 VS Code 打开的工作区内且真实存在——不满足时自动回落到原来的 DSH 侧边栏行为，绝不出现「点了没反应」。详见下文专节。
@@ -317,7 +319,7 @@ DSH：用自己的一套 harness（记忆 / 技能 / AGENTS.md / 工具 / agent 
 - 两条能力线：**忠实窗口**（把 DSH Web GUI 原样内嵌到侧边栏 / 编辑器标签页）与 **Copilot 桥接**（把 DSH 注册为 VS Code 聊天模型）——桥接仍在持续跟进 DeepSeek 模型与 dsh 版本演进，遇到不一致会在扩展内明确告警而不是静默降级；
 - 欢迎大家在不同操作系统（Windows / macOS / Linux，以及 Remote-SSH、WSL、Dev Containers 等远程场景）中测试使用；
 - 如遇问题请在 [GitHub Issues](https://github.com/Vithrive/Deepseek-Harness-for-VS-Code/issues) 提出，作者会尽快回复和改进；
-- 再次强调：**Copilot 桥接不影响「忠实窗口」形态**——面板始终呈现 DSH Web GUI，不改写 DSH 本体。扩展只部署一个通用插件 `dsh-vscode-bridge`（引用与拖放）和一个 WebView 兼容插件 `dsh-vscode-webview-compat`（剪贴板、外链与工作区文件链接）。旧版 `dsh-vscode-reference-sync` 已移除。
+- 再次强调：**Copilot 桥接不影响「忠实窗口」形态**——面板始终呈现 DSH Web GUI，不改写 DSH 本体。需独立安装 `dsh-vscode-bridge`（引用与拖放）和 `dsh-vscode-webview-compat`（剪贴板、外链与工作区文件链接）。旧版 `dsh-vscode-reference-sync` 已移除。
 
 ---
 

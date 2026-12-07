@@ -10,7 +10,7 @@ const path = require('path');
 const vm = require('vm');
 
 const clientSource = fs.readFileSync(
-  path.join(__dirname, '..', 'dsh-plugins', 'dsh-vscode-bridge', 'lib', 'client.js'),
+  path.join(__dirname, '..', '..', '插件', 'dsh-vscode-bridge', 'lib', 'client.js'),
   'utf8'
 );
 

@@ -2,6 +2,13 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。完整提交历史见 [GitHub](https://github.com/Vithrive/Deepseek-Harness-for-VS-Code/commits/main)。
 
+## 0.1.9 —— 接入 PyCharm 与 VS Code 共享 DSH 管理器
+
+- 由本机单实例管理器启动 DSH，两个 IDE 自动复用 3080 上的同一个进程。
+- 管理器仅在内存保存启动令牌；VS Code 通过既有认证代理换发 Cookie，不再把令牌存进扩展状态。
+- 移除手动粘贴认证链接的引导，支持自动启动与重启共享 DSH。
+- 增加共享管理器协议、访问密钥与认证链接校验测试。
+
 ## 0.1.8 —— 修复 Explorer 路径拖放与拖放拦截
 
 - 读取 VS Code Explorer 的 `CodeFiles` 路径数组；tree MIME 中仅有 item handle 时不再丢失实际文件路径。

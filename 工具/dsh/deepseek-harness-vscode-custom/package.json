@@ -2,7 +2,7 @@
   "name": "deepseek-harness-vscode-lm-custom",
   "displayName": "DeepSeek Harness for VSCode (LM Custom)",
   "description": "Customizable DeepSeek Harness VS Code integration with a reusable DSH Cordis bridge for multi-reference insertion and file drops. 可复用的 DSH Cordis 桥接支持多引用与文件拖放。",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "publisher": "local",
   "license": "MIT",
   "icon": "media/icon.png",
