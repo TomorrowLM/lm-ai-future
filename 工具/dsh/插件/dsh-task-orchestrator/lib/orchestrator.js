@@ -2,73 +2,73 @@ import { randomUUID } from 'node:crypto'
 import { open, mkdir, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 
-                                                                                                         
-                                                                                           
 
-                          
-            
-              
-                                                          
-                    
-                    
-                         
-                     
-                     
-                   
- 
 
-                            
-                  
-               
-                 
-                   
-              
-                   
-                   
-                   
-                  
- 
 
-                                 
-                    
-                                                     
-                     
-                      
- 
 
-                                     
-                 
-                                 
- 
 
-                                      
-                                                 
-              
-                                          
-                             
-                      
-                     
-                                              
-                   
-                  
-                        
-                         
-                                            
-                                     
-   
- 
 
-                                
-                   
-              
-                   
- 
 
-                                
-               
-                                   
-               
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const MAX_TASK_LENGTH = 12_000
 const MAX_NOTE_LENGTH = 2_000
@@ -121,7 +121,7 @@ export class TaskOrchestrator {
                    runs = new Map                   ()
                    ownedPaths = new Set        ()
                    persistedSnapshots = new Map                   ()
-                   ctx                     
+                   ctx
 
   constructor(ctx                     ) { this.ctx = ctx }
 
@@ -158,7 +158,7 @@ export class TaskOrchestrator {
         delivery: 'caller',
         signal: new AbortController().signal,
       })
-      const child = record.nodes.find(node => node.id === 'subagent') 
+      const child = record.nodes.find(node => node.id === 'subagent')
       child.childSessionId = activation.childId
       child.updatedAt = new Date().toISOString()
       await this.persist(record)
@@ -184,7 +184,7 @@ export class TaskOrchestrator {
     const note = input.note === undefined || input.note === '' ? '' : requiredText(input.note, 'note', MAX_NOTE_LENGTH)
     const approved = input.decision === 'approved'
     if (!approved && input.decision !== 'rejected') throw new Error('decision 只能是 approved 或 rejected')
-    const approval = run.nodes.find(node => node.id === 'approval') 
+    const approval = run.nodes.find(node => node.id === 'approval')
     approval.status = approved ? 'succeeded' : 'rejected'
     if (note) approval.diagnostic = note
     approval.updatedAt = new Date().toISOString()
@@ -197,7 +197,7 @@ export class TaskOrchestrator {
           async settleSubagent(runId        , result                )                {
     const run = this.runs.get(runId)
     if (!run || run.phase !== 'running') return
-    const node = run.nodes.find(item => item.id === 'subagent') 
+    const node = run.nodes.find(item => item.id === 'subagent')
     const text = outputText(result)
     if (result.stopReason !== 'completed' || !text) {
       await this.failSubagent(runId, result.diagnostic ?? (result.stopReason !== 'completed' ? `子代理结束原因：${result.stopReason}` : '子代理没有返回文本结果'))
@@ -207,7 +207,7 @@ export class TaskOrchestrator {
     node.resultText = text
     if (result.structured !== undefined) node.resultText += `\n\n结构化结果：\n${JSON.stringify(result.structured, null, 2)}`
     node.updatedAt = new Date().toISOString()
-    const approval = run.nodes.find(item => item.id === 'approval') 
+    const approval = run.nodes.find(item => item.id === 'approval')
     approval.status = 'waiting-approval'
     approval.updatedAt = node.updatedAt
     run.phase = 'waiting-approval'
@@ -218,7 +218,7 @@ export class TaskOrchestrator {
           async failSubagent(runId        , error         )                {
     const run = this.runs.get(runId)
     if (!run || run.phase !== 'running') return
-    const node = run.nodes.find(item => item.id === 'subagent') 
+    const node = run.nodes.find(item => item.id === 'subagent')
     node.status = 'failed'
     node.diagnostic = error instanceof Error ? error.message : String(error)
     node.updatedAt = new Date().toISOString()
@@ -231,7 +231,7 @@ export class TaskOrchestrator {
     run.updatedAt = new Date().toISOString()
     const temporary = `${run.statePath}.${run.runId}.tmp`
     const previous = this.persistedSnapshots.get(run.runId)
-    let handle                                              
+    let handle
     try {
       handle = await open(temporary, 'wx')
       await handle.writeFile(`${JSON.stringify(run, null, 2)}\n`, 'utf8')

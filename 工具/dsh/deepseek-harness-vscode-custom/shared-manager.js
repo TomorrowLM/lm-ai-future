@@ -7,7 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
 
 const HOST = '127.0.0.1';
 const PORT = 3081;
@@ -17,6 +20,7 @@ const START_TIMEOUT_MS = 60000;
 const MAX_BODY_BYTES = 32768;
 const TOKEN_RE = /^[A-Za-z0-9_.-]{16,}$/;
 const SHELL_META_RE = /[\r\n;&|<>^`$%]/;
+const DSH_STOP_TIMEOUT_MS = 8000;
 
 function managerHome(env = process.env) {
   const root = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
@@ -70,12 +74,135 @@ function shellCommandText(command) {
   return /\s/.test(command) && !(command.startsWith('"') && command.endsWith('"')) ? `"${command}"` : command;
 }
 
+function isDshCliListener(listener) {
+  if (!listener || !Number.isInteger(Number(listener.pid)) || Number(listener.pid) <= 0) return false;
+  if (String(listener.name || '').toLowerCase() !== 'node.exe') return false;
+  const args = splitWindowsCommandLine(String(listener.commandLine || ''));
+  if (args.length !== 8 || path.win32.basename(args[0]).toLowerCase() !== 'node.exe') return false;
+  const entryPoint = path.win32.normalize(args[1]).toLowerCase();
+  return entryPoint.endsWith('\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js')
+    && args[2].toLowerCase() === 'web'
+    && args[3] === '--host' && args[4] === DSH_HOST
+    && args[5] === '--port' && args[6] === String(DSH_PORT)
+    && args[7] === '--no-open';
+}
+
+function splitWindowsCommandLine(commandLine) {
+  const args = [];
+  let value = '';
+  let inQuotes = false;
+  let tokenStarted = false;
+  let backslashes = 0;
+  for (const character of commandLine) {
+    if (character === '\\') { backslashes += 1; continue; }
+    if (character === '"') {
+      value += '\\'.repeat(Math.floor(backslashes / 2));
+      if (backslashes % 2) value += '"';
+      else inQuotes = !inQuotes;
+      backslashes = 0;
+      tokenStarted = true;
+      continue;
+    }
+    value += '\\'.repeat(backslashes);
+    backslashes = 0;
+    if (/\s/.test(character) && !inQuotes) {
+      if (tokenStarted) { args.push(value); value = ''; tokenStarted = false; }
+      continue;
+    }
+    value += character;
+    tokenStarted = true;
+  }
+  value += '\\'.repeat(backslashes);
+  if (tokenStarted) args.push(value);
+  return args;
+}
+
+function sameDshProcessSnapshot(expected, current) {
+  if (!current || !isDshCliListener(current)) return false;
+  if (Number(expected.pid) !== Number(current.pid)) return false;
+  if (!expected.creationDate || expected.creationDate !== current.creationDate) return false;
+  if (!expected.executablePath || !current.executablePath) return false;
+  if (path.win32.normalize(expected.executablePath).toLowerCase()
+      !== path.win32.normalize(current.executablePath).toLowerCase()) return false;
+  return expected.commandLine === current.commandLine;
+}
+
+async function findWindowsDshPortListeners() {
+  if (process.platform !== 'win32') return [];
+  const script = [
+    "$owners = @(Get-NetTCPConnection -State Listen -LocalPort 3080 -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)",
+    "$items = foreach ($ownerPid in $owners) {",
+    "  $owner = Get-CimInstance -ClassName Win32_Process -Filter \"ProcessId=$ownerPid\" -ErrorAction Stop",
+    "  $creationDate = ''; if ($owner.CreationDate) { $creationDate = $owner.CreationDate.ToUniversalTime().ToString('o') }",
+    "  [pscustomobject]@{ pid=[int]$ownerPid; name=[string]$owner.Name; executablePath=[string]$owner.ExecutablePath; creationDate=$creationDate; commandLine=[string]$owner.CommandLine }",
+    "}",
+    "ConvertTo-Json -InputObject @($items) -Compress"
+  ].join('; ');
+  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024
+  });
+  const output = stdout.trim();
+  if (!output || output === 'null') return [];
+  const parsed = JSON.parse(output);
+  return (Array.isArray(parsed) ? parsed : [parsed]).map((item) => ({
+    pid: Number(item.pid), name: item.name, executablePath: item.executablePath,
+    creationDate: item.creationDate, commandLine: item.commandLine
+  }));
+}
+
+async function getWindowsDshProcessInfo(pid) {
+  if (process.platform !== 'win32' || !Number.isSafeInteger(Number(pid)) || Number(pid) <= 0) return null;
+  const script = [
+    `$owner = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction Stop`,
+    "$items = foreach ($process in @($owner)) {",
+    "  $creationDate = ''; if ($process.CreationDate) { $creationDate = $process.CreationDate.ToUniversalTime().ToString('o') }",
+    "  [pscustomobject]@{ pid=[int]$process.ProcessId; name=[string]$process.Name; executablePath=[string]$process.ExecutablePath; creationDate=$creationDate; commandLine=[string]$process.CommandLine }",
+    "}",
+    "ConvertTo-Json -InputObject @($items) -Compress"
+  ].join('; ');
+  const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024
+  });
+  const output = stdout.trim();
+  if (!output || output === 'null') return null;
+  const parsed = JSON.parse(output);
+  const item = (Array.isArray(parsed) ? parsed : [parsed])[0];
+  return item ? {
+    pid: Number(item.pid), name: item.name, executablePath: item.executablePath,
+    creationDate: item.creationDate, commandLine: item.commandLine
+  } : null;
+}
+
+async function killWindowsDshProcess(listener) {
+  if (process.platform !== 'win32') throw new Error('当前系统不支持安全接管 DSH 进程');
+  const encode = (value) => Buffer.from(String(value), 'utf8').toString('base64');
+  const script = [
+    `$pidValue=${Number(listener.pid)}`,
+    `$expectedCreation=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(listener.creationDate)}'))`,
+    `$expectedPath=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(listener.executablePath)}'))`,
+    `$expectedCommandLine=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encode(listener.commandLine)}'))`,
+    "$process = [System.Diagnostics.Process]::GetProcessById($pidValue)",
+    "$owner = Get-CimInstance -ClassName Win32_Process -Filter \"ProcessId=$pidValue\" -ErrorAction Stop",
+    "$currentCreation = $owner.CreationDate.ToUniversalTime().ToString('o')",
+    "if ($currentCreation -cne $expectedCreation -or $process.MainModule.FileName -ine $expectedPath -or $owner.CommandLine -cne $expectedCommandLine -or $owner.Name -ine 'node.exe') { throw 'DSH process identity changed' }",
+    "$process.Kill()",
+    "$process.WaitForExit(5000) | Out-Null",
+    "$process.Dispose()"
+  ].join('; ');
+  await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true, timeout: 10000, maxBuffer: 16 * 1024
+  });
+}
+
 function createManager(options = {}) {
   const key = options.key || crypto.randomBytes(32).toString('hex');
   const listenHost = options.host || HOST;
   const listenPort = options.port === undefined ? PORT : options.port;
   const spawnProcess = options.spawn || spawn;
   const timeoutMs = options.startTimeoutMs || START_TIMEOUT_MS;
+  const findDshListeners = options.findDshListeners || findWindowsDshPortListeners;
+  const getDshProcessInfo = options.getDshProcessInfo || getWindowsDshProcessInfo;
+  const killDshProcess = options.killDshProcess || killWindowsDshProcess;
   let child = null;
   let tokenUrl = null;
   let startPromise = null;
@@ -105,6 +232,45 @@ function createManager(options = {}) {
     }
     try { current.kill('SIGTERM'); } catch {}
     return Promise.resolve();
+  }
+
+  async function prepareDshPort(takeOver) {
+    let listeners;
+    try {
+      listeners = await findDshListeners();
+      if (!Array.isArray(listeners)) throw new Error('invalid listener list');
+    } catch {
+      throw new Error('无法确认 3080 端口占用情况，为安全起见没有结束任何进程');
+    }
+    if (listeners.length === 0) return;
+
+    if (listeners.some((listener) => !isDshCliListener(listener))) {
+      throw new Error('3080 端口已被其他程序占用，未结束该进程');
+    }
+    if (!takeOver) {
+      throw new Error('3080 端口已有未由共享管理器接管的 DSH，请点击“启动/重启 DSH”');
+    }
+
+    try {
+      for (const listener of listeners) {
+        const current = await getDshProcessInfo(listener.pid);
+        if (!sameDshProcessSnapshot(listener, current)) throw new Error('DSH process identity changed');
+        await killDshProcess(current);
+      }
+    } catch {
+      throw new Error('无法停止已确认的 DSH 进程，未启动新的 DSH');
+    }
+
+    const deadline = Date.now() + DSH_STOP_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      let remaining;
+      try { remaining = await findDshListeners(); }
+      catch { throw new Error('无法确认 DSH 是否已停止，未启动新的 DSH'); }
+      if (!Array.isArray(remaining)) throw new Error('无法确认 DSH 是否已停止，未启动新的 DSH');
+      if (remaining.length === 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error('停止 DSH 后 3080 端口仍被占用，未启动新的 DSH');
   }
 
   function ensureDsh(request) {
@@ -200,7 +366,9 @@ function createManager(options = {}) {
     try {
       const body = await readBody(req);
       const url = await serialize(async () => {
-        if (req.url === '/v1/restart') await stopChild();
+        const restart = req.url === '/v1/restart';
+        if (restart) await stopChild();
+        if (!child && !tokenUrl) await prepareDshPort(restart);
         return ensureDsh(body);
       });
       send(res, 200, { url, shared: true });

@@ -1,0 +1,11 @@
+--release
+21
+-classpath
+"D:\software\backend\PyCharm 2026.2.4/lib/*;D:\software\backend\PyCharm 2026.2.4/plugins/jcef-plugin/lib/*;D:\software\backend\PyCharm 2026.2.4/plugins/jcef-plugin/lib/modules/*"
+-d
+"build/classes-0.1.5-r3"
+./src/main/java/local/dsh/DshConnectionRules.java
+./src/main/java/local/dsh/DshSharedManagerClient.java
+./src/main/java/local/dsh/DshToolWindowFactory.java
+./src/main/java/local/dsh/ReadyUrl.java
+./src/main/java/local/dsh/ReferenceRules.java

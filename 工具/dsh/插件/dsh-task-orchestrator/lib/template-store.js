@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-                                                       
+
 import { pageDevelopmentNodes } from './topology-store.js'
 
-                                                                                                                                                                           
-                                      
-                                                                                                            
- 
+
+
+
+
 
 const fixedTemplates = [
   {
@@ -94,7 +94,7 @@ export async function saveCustomTemplate(input         )                        
   const next = [...templates.filter(template => template.id !== saved.id), saved]
   await mkdir(path.dirname(filePath), { recursive: true })
   const temporary = `${filePath}.${randomUUID()}.tmp`
-  let handle                                              
+  let handle
   try {
     handle = await open(temporary, 'wx')
     await handle.writeFile(`${JSON.stringify({ schemaVersion: 1, templates: next }, null, 2)}\n`, 'utf8')

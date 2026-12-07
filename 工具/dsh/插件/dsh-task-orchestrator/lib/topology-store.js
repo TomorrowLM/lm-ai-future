@@ -2,20 +2,34 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 
-                            
-                                                                                                                  
-                                                                                                                      
-                                                                                                                         
-                                     
-                                                                                                                                                    
-                                                                    
- 
-                               
-                                                                                           
-                                                             
-                                                                                                       
-                                                                       
- 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 export const pageDevelopmentNodes = [
   ['需求分析', '澄清目标、范围、验收条件，输出需求规格。'],
@@ -24,13 +38,17 @@ export const pageDevelopmentNodes = [
   ['编码实现', '按批准计划实现功能并记录变更。'],
   ['测试验收', '运行项目验证、手动检查交互并记录结果。'],
   ['收尾交付', '汇总产物、验证结果和遗留项。'],
-]         
+]
 
 export function createTopology(name        , statePath        , template                                        )                  {
   const now = new Date().toISOString()
   const nodes                 = template === 'page-development-workflow'
-    ? pageDevelopmentNodes.map(([nodeName, description], index) => ({ id: `step-${index + 1}`, name: nodeName, type: index === 0 ? 'main' : 'subagent', description, dependencies: index ? [`step-${index}`] : [], executionSession: 'root', status: 'pending' }))
-    : [{ id: 'step-1', name: '主会话', type: 'main', description: '', dependencies: [], executionSession: 'root', status: 'pending' }]
+    ? pageDevelopmentNodes.map(([nodeName, description], index) => ({
+      id: `step-${index + 1}`, name: nodeName, type: index === 0 ? 'main'          : 'subagent'         , description,
+      dependencies: index ? [`step-${index}`] : [], executionSession: 'root', status: 'pending'         ,
+      spec: { goal: description, executionMode: { options: index ? ['inline', 'agent']                    : ['inline']                   , default: index ? 'ask'          : 'inline'          }, onComplete: { type: index ? 'agent-result'          : 'goal'          } },
+    }))
+    : [{ id: 'step-1', name: '主会话', type: 'main', description: '', dependencies: [], executionSession: 'root', status: 'pending', spec: { goal: '', executionMode: { options: ['inline'], default: 'inline' }, onComplete: { type: 'goal' } } }]
   return { schemaVersion: 1, topologyId: randomUUID(), name: name.trim(), statePath: validateStatePath(statePath), createdAt: now, updatedAt: now, phase: 'draft', nodes }
 }
 
@@ -40,7 +58,7 @@ export function validateStatePath(value         )         {
 }
 
 export async function readTopology(statePath        )                           {
-  const value = JSON.parse(await readFile(validateStatePath(statePath), 'utf8'))                   
+  const value = JSON.parse(await readFile(validateStatePath(statePath), 'utf8'))
   if (value.schemaVersion !== 1 || typeof value.topologyId !== 'string' || !Array.isArray(value.nodes)) throw new Error('拓扑 JSON 格式不受支持')
   return value
 }
@@ -49,7 +67,7 @@ export async function writeTopology(topology                 , allowCreate = fal
   const filePath = validateStatePath(topology.statePath)
   await mkdir(path.dirname(filePath), { recursive: true })
   const temporary = `${filePath}.${topology.topologyId}.tmp`
-  let handle                                              
+  let handle
   try {
     handle = await open(temporary, 'wx')
     await handle.writeFile(`${JSON.stringify({ ...topology, updatedAt: new Date().toISOString() }, null, 2)}\n`, 'utf8')

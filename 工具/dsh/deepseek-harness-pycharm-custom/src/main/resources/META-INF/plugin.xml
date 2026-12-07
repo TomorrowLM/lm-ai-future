@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>local.dsh.pycharm</id>
   <name>DeepSeek Harness (LM Custom)</name>
-  <version>0.1.4</version>
+  <version>0.1.5</version>
   <vendor>LM</vendor>
   <description>DSH Web panel for PyCharm.</description>
   <idea-version since-build="262"/>

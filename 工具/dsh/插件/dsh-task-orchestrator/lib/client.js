@@ -15,8 +15,8 @@ function groupTopologies(items       , workspaces       ) {
   return result.sort((a, b) => a.key === 'unknown' ? 1 : b.key === 'unknown' ? -1 : a.title.localeCompare(b.title, 'zh-CN'))
 }
 
-                                           
-                                                                        
+
+
 
 const React = require('react')
 const h = React.createElement
@@ -55,7 +55,7 @@ function normalizeHook(hook     ) {
 function api(path        , init              ) {
   return fetch(`${API}${path}`, { ...init, headers: { 'content-type': 'application/json', ...init?.headers } }).then(async response => {
     const raw = await response.text()
-    let body     
+    let body
     try { body = JSON.parse(raw) } catch {
       if (response.status === 404) throw new Error('服务不支持此操作，请重启 DSH 服务以加载当前插件版本')
       throw new Error(`服务返回了无法识别的响应（HTTP ${response.status}）`)
@@ -74,6 +74,14 @@ function newTopology(name        , statePath        , mode        , workspace   
     nodes: source.map((node     , index        ) => ({
       ...node, id: ids.get(node.id), type: index === 0 ? 'main' : node.type, dependencies: (node.dependencies || []).map((dependency        ) => ids.get(dependency)).filter(Boolean),
       executionSession: node.executionSession === 'root' || index === 0 ? 'root' : node.executionSession === 'parent' ? 'parent' : ids.has(String(node.executionSession).replace(/^node:/, '')) ? `node:${ids.get(String(node.executionSession).replace(/^node:/, ''))}` : 'root',
+      spec: {
+        ...(node.spec || {}), goal: node.spec?.goal ?? node.description ?? '',
+        executionMode: {
+          options: index === 0 ? ['inline'] : node.spec?.executionMode?.options?.length ? [...node.spec.executionMode.options] : ['inline', 'agent'],
+          default: index === 0 ? 'inline' : node.spec?.executionMode?.default || 'ask',
+        },
+        onComplete: node.spec?.onComplete || { type: index === 0 ? 'goal' : 'agent-result' },
+      },
       hooks: (node.hooks || []).map((hook     ) => ({ ...hook, output: hook.output ? { ...hook.output } : undefined })), outputs: (node.outputs || []).map((output     ) => ({ ...output })), status: 'pending',
     })),
   }
@@ -105,6 +113,19 @@ function statusClass(status        ) {
   if (status === 'succeeded' || status === 'completed') return 'completed'
   if (status === 'failed' || status === 'blocked' || status === 'cancelled' || status === 'canceled') return 'blocked'
   return 'pending'
+}
+
+function modeLabel(mode        ) {
+  return mode === 'inline' ? '当前会话' : mode === 'agent' ? '子代理' : '运行时选择'
+}
+
+function nodeModeSpec(node     ) {
+  const options = node.spec?.executionMode?.options
+  const allowed = Array.isArray(options) ? options.filter((value        ) => ['inline', 'agent'].includes(value)) : []
+  return {
+    options: node.type === 'main' ? ['inline'] : allowed.length ? allowed : ['inline', 'agent'],
+    default: node.type === 'main' ? 'inline' : node.spec?.executionMode?.default || 'ask',
+  }
 }
 
 function sessionLabel(node     , nodes       ) {
@@ -148,7 +169,7 @@ function graphLayout(nodes       , viewportWidth        , viewportHeight        
   const cardWidth = 220, cardHeight = 170, columnGap = 64, rowGap = 34
   const depths = new Map                (), visiting = new Set        ()
   const depth = (node     )         => {
-    if (depths.has(node.id)) return depths.get(node.id) 
+    if (depths.has(node.id)) return depths.get(node.id)
     if (visiting.has(node.id)) return 0
     visiting.add(node.id)
     const parents = (node.dependencies || []).map((id        ) => nodes.find(entry => entry.id === id)).filter(Boolean)
@@ -204,7 +225,7 @@ function graphLayout(nodes       , viewportWidth        , viewportHeight        
       const startX = source.x + cardWidth, startY = source.y + cardHeight / 2
       const endX = target.x, endY = target.y + cardHeight / 2
       const state = ['succeeded', 'completed'].includes(sourceNode?.status) ? 'satisfied' : sourceNode?.status === 'failed' ? 'blocked' : ''
-      let path        
+      let path
       if (targetDepth - sourceDepth > 1) {
         const laneY = 16 + topLane++ * 14
         const corner = 10
@@ -352,7 +373,7 @@ function WorkflowCanvas({ nodes, sessionId, mode = 'topology', title = '流程�
             return h('div', { key: node.id, role: 'button', tabIndex: 0, className: `topology-node ${selectedNodeId === node.id || menu?.nodeId === node.id ? 'selected' : ''}`, style: { left: position.x, top: position.y }, 'aria-label': `${node.name}，点击打开节点菜单`, onClick: (event     ) => openMenu(node.id, event), onContextMenu: (event     ) => openMenu(node.id, event), onPointerDown: (event     ) => beginDrag(node, position, event), onPointerMove: moveDrag, onPointerUp: endDrag, onPointerCancel: () => setDrag(null), onKeyDown: (event     ) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) openMenu(node.id, event) } },
               h('div', { className: 'topology-node-body' }, h('div', { className: 'topology-node-head' }, h('div', { className: `topology-node-icon ${kind.className}` }, kind.icon), h('div', { style: { minWidth: 0 } }, h('div', { className: 'topology-node-name', title: node.name }, node.name), h('div', { className: 'topology-node-type' }, kind.label))), h('div', { className: 'topology-node-description' }, node.description || '尚未填写节点目标')),
               h('div', { className: 'topology-node-session', title: target ? `打开执行会话；所属会话：${sessionLabel(node, nodes)}` : undefined }, target && openSession ? h('button', { type: 'button', className: 'topology-session-link', onClick: (event     ) => { event.stopPropagation(); try { openSession(target) } catch (error     ) { onError?.(`打开会话失败：${error.message}`) } }, onContextMenu: (event     ) => event.stopPropagation() }, executionLabel) : executionLabel),
-              h('div', { className: 'topology-node-footer' }, h('span', { className: 'topology-node-status' }, h('span', { className: `topology-node-dot ${mode === 'template' ? 'pending' : statusClass(node.status)}` }), mode === 'template' ? '模板节点' : statusLabel(node.status)), h('span', { className: 'topology-node-hook' }, hooks ? h(React.Fragment, null, h('b', null, 'ϟ'), `Hook ${hooks}`) : '—')),
+              h('div', { className: 'topology-node-footer' }, h('span', { className: 'topology-node-status' }, h('span', { className: `topology-node-dot ${mode === 'template' ? 'pending' : statusClass(node.status)}` }), mode === 'template' ? '模板节点' : node.completionPending ? '等待会话收尾' : statusLabel(node.status)), h('span', { className: 'topology-node-hook' }, hooks ? h(React.Fragment, null, h('b', null, 'ϟ'), `Hook ${hooks}`) : '—')),
             )
           }),
         ),
@@ -386,6 +407,12 @@ function TopologyNodeInspector({ current, editor, setEditor, saveNode, updateHoo
             ...current.nodes.filter((node     ) => node.type === 'subagent' && (editor.action === 'add' || node.id !== editor.nodeId)).map((node     ) => h('option', { key: node.id, value: `node:${node.id}` }, `节点会话：${node.name}`)),
           )),
           h('div', { className: 'topology-hint' }, '子代理步骤会在所选主会话/父节点会话中执行。实际可用性需运行时确认。'),
+          h('label', { className: 'topology-field' }, 'Spec 执行方式', h('select', { value: editor.spec?.executionMode?.default || 'ask', onChange: (event     ) => setEditor({ ...editor, spec: { ...editor.spec, executionMode: { options: ['inline', 'agent'], ...editor.spec?.executionMode, default: event.target.value } } }), style: inputStyle },
+            h('option', { value: 'ask' }, '运行时由用户选择'),
+            h('option', { value: 'inline' }, '当前会话'),
+            h('option', { value: 'agent' }, '子代理'),
+          )),
+          h('div', { className: 'topology-hint' }, 'Spec 保存可选执行方式和默认建议；选择“运行时由用户选择”时，启动前逐节点确认。'),
           h('div', { className: 'topology-field' }, '前置依赖（全部成功后触发）', h('div', { className: 'topology-dependencies' },
             ...dependencyCandidates(current.nodes, { type: editor.action === 'add' ? editor.type : target?.type }, editor.action === 'add' ? current.nodes.length : current.nodes.findIndex((node     ) => node.id === editor.nodeId), editor.dependencies).map((node     ) => h('label', { key: node.id }, h('input', { type: 'checkbox', checked: editor.dependencies.includes(node.id), onChange: (event     ) => setEditor({ ...editor, dependencies: event.target.checked ? [...editor.dependencies, node.id] : editor.dependencies.filter((id        ) => id !== node.id) }) }), node.name)),
           ), h('div', { className: 'topology-hint' }, '不显示自身、后续节点或已被其他依赖覆盖的节点；不勾选依赖时可并行执行。')),
@@ -430,100 +457,100 @@ function TemplateSpace({ catalog, onCatalogChange, onUseTemplate }              
   const custom = (catalog?.custom || []).filter((template     ) => template.name.toLowerCase().includes(search.toLowerCase()))
   const setNode = (nodeId        , changes     ) => setEditing((value     ) => ({ ...value, nodes: value.nodes.map((node     ) => node.id === nodeId ? { ...node, ...changes } : node) }))
   const remap = (template     , name = `${template.name}（自定义）`) => {
-  
+
   const idMap = new Map(template.nodes.map((node     ) => [node.id, `node-${crypto.randomUUID()}`]))
-  
+
   return {
-  
-  
+
+
   id: `custom-${crypto.randomUUID()}`, name, description: template.description || '',
-  
-  
+
+
   nodes: template.nodes.map((node     ) => ({
-  
-  
-  
+
+
+
   ...node, id: idMap.get(node.id), dependencies: node.dependencies.map((id        ) => idMap.get(id)),
-  
-  
-  
+
+
+
   hooks: (node.hooks || []).map((hook     ) => ({ ...hook, output: hook.output ? { ...hook.output } : undefined })),
-  
-  
-  
+
+
+
   outputs: (node.outputs || []).map((output     ) => ({ ...output })),
-  
-  
-  
+
+
+
   ...(node.position ? { position: { ...node.position } } : {}),
-  
-  
+
+
   })),
-  
+
   }
   }
   const editTemplate = (template     ) => {
-  
+
   const draft = remap(template, template.name)
-  
+
   draft.id = template.id.startsWith('custom-') || !(catalog.fixed || []).some((item     ) => item.id === template.id) ? template.id : draft.id
-  
+
   draft.createdAt = template.createdAt
-  
+
   setEditing(draft); setSelectedNodeId(draft.nodes[0]?.id || ''); setInspectorCollapsed(false); setError('')
   }
   const createTemplate = () => {
-  
+
   const blankSource = (catalog.fixed || []).find((item     ) => item.id === 'blank-topology') || { name: '空白拓扑模板', description: '', nodes: [{ id: 'step-1', name: '主会话', type: 'main', description: '', dependencies: [], executionSession: 'root', hooks: [], outputs: [] }] }
-  
+
   const blank = remap(blankSource, '新建自定义模板')
-  
+
   setEditing(blank); setSelectedNodeId(blank.nodes[0].id); setInspectorCollapsed(false); setError('')
   }
   const copyTemplate = (template     ) => {
-  
+
   const copy = remap(template, `${template.name}（副本）`)
-  
+
   setEditing(copy); setSelectedNodeId(copy.nodes[0]?.id || ''); setInspectorCollapsed(false); setError('')
   }
   const saveTemplate = async (event     ) => {
-  
+
   event.preventDefault()
-  
+
   if (!editing || !editing.name.trim()) return
-  
+
   setBusy(true); setError('')
-  
+
   try {
-  
-  
+
+
   const saved = await api('/templates', { method: 'POST', body: JSON.stringify({ ...editing, name: editing.name.trim() }) })
-  
-  
+
+
   const next = [...(catalog.custom || []).filter((item     ) => item.id !== saved.id), saved].sort((a     , b     ) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-  
-  
+
+
   onCatalogChange({ ...catalog, custom: next }); setSelectedId(saved.id); setEditing(null)
-  
+
   } catch (e     ) { setError(`保存模板失败：${e.message}`) }
-  
+
   finally { setBusy(false) }
   }
   const addNode = (predecessorId         ) => {
-  
+
   const id = `node-${crypto.randomUUID()}`
-  
+
   const predecessor = editing.nodes.find((item     ) => item.id === predecessorId) || editing.nodes[editing.nodes.length - 1]
   const node = { id, name: '新步骤', type: 'subagent', description: '', dependencies: predecessor ? [predecessor.id] : [], executionSession: predecessor ? 'parent' : 'root', hooks: [], outputs: [] }
-  
+
   setEditing({ ...editing, nodes: [...editing.nodes, node] }); setSelectedNodeId(id); setInspectorCollapsed(false)
   }
   const removeNode = (nodeId        ) => {
-  
+
   if (editing.nodes[0]?.id === nodeId) return
-  
+
   const nodes = editing.nodes.filter((node     ) => node.id !== nodeId).map((node     ) => ({ ...node, dependencies: node.dependencies.filter((id        ) => id !== nodeId) }))
-  
+
   setEditing({ ...editing, nodes }); setSelectedNodeId(nodes[0]?.id || '')
   }
   const updateHook = (index        , changes     ) => setNode(editingNode.id, { hooks: editingNode.hooks.map((hook     , i        ) => i === index ? { ...hook, ...changes } : hook) })
@@ -531,26 +558,26 @@ function TemplateSpace({ catalog, onCatalogChange, onUseTemplate }              
   const newOutput = () => setNode(editingNode.id, { outputs: [...(editingNode.outputs || []), { path: '', format: 'Markdown', description: '' }] })
   const addHook = () => setNode(editingNode.id, { hooks: [...(editingNode.hooks || []), normalizeHook({})] })
   const field = (label        , value     , onChange                      , placeholder = '', multiline = false) => h('label', { className: 'topology-field', key: label }, label, multiline
-  
+
   ? h('textarea', { value: value || '', onChange, placeholder, style: inputStyle })
-  
+
   : h('input', { value: value || '', onChange, placeholder, style: inputStyle }))
   if (editing) return h('section', { className: 'topology-template-space' },
-  
+
   h('header', { className: 'topology-template-header' }, h('div', null, h('h2', null, editing.createdAt ? '编辑自定义模板' : '新建自定义模板'), h('p', null, '编辑模板只更新模板定义；已创建的拓扑会话保留自己的配置快照。')), h('button', { type: 'button', style: buttonStyle, onClick: () => setEditing(null) }, '返回模板空间')),
-  
+
   error && h('p', { role: 'alert', className: 'topology-template-error' }, error),
-  
+
   h('form', { onSubmit: saveTemplate },
-  
-  
+
+
   h('div', { className: 'topology-template-namebar' }, h('label', { className: 'topology-field' }, '模板名称', h('input', { required: true, maxLength: 120, value: editing.name, onChange: (event     ) => setEditing({ ...editing, name: event.target.value }), style: inputStyle })), h('label', { className: 'topology-field' }, '模板说明', h('input', { value: editing.description, onChange: (event     ) => setEditing({ ...editing, description: event.target.value }), style: inputStyle }))),
-  
-  
+
+
   h('div', { className: `topology-template-editor-grid${inspectorCollapsed ? ' collapsed' : ''}` },
-  
-  
-  
+
+
+
   h(WorkflowCanvas, {
     key: editing.id, nodes: editing.nodes, mode: 'template', title: '模板流程画布', selectedNodeId: editingNode?.id,
     inspectorOpen: !inspectorCollapsed, onToggleInspector: () => setInspectorCollapsed(!inspectorCollapsed), addButtonLabel: '添加节点',
@@ -559,118 +586,118 @@ function TemplateSpace({ catalog, onCatalogChange, onUseTemplate }              
     onPositionChange: (nodeId        , position     ) => setEditing((value     ) => ({ ...value, nodes: value.nodes.map((node     ) => node.id === nodeId ? { ...node, position } : node) })),
   }),
   !inspectorCollapsed && editingNode && h('aside', { className: 'topology-template-config' },
-  
-  
-  
-  
+
+
+
+
   h('h3', null, `节点配置 · ${editingNode.name}`),
-  
-  
-  
-  
+
+
+
+
   field('节点名称', editingNode.name, (event     ) => setNode(editingNode.id, { name: event.target.value })),
-  
-  
-  
-  
+
+
+
+
   editingNode.id === editing.nodes[0]?.id
-  
-  
-  
-  
-  
+
+
+
+
+
   ? h('label', { className: 'topology-field' }, '节点类型', h('input', { value: '主会话（首节点固定）', disabled: true, style: inputStyle }))
-  
-  
-  
-  
-  
+
+
+
+
+
   : h('div', { className: 'topology-template-config-row' },
-  
-  
-  
-  
-  
-  
-  
+
+
+
+
+
+
+
   h('label', { className: 'topology-field' }, '节点类型', h('select', { value: editingNode.type, onChange: (event     ) => setNode(editingNode.id, { type: event.target.value }), style: inputStyle }, h('option', { value: 'subagent' }, '子代理'), h('option', { value: 'human' }, '人工确认'), h('option', { value: 'custom' }, '自定义节点'))),
-  
-  
-  
-  
-  
-  
-  
+
+
+
+
+
+
+
   field('步骤模板 / 执行角色', editingNode.template, (event     ) => setNode(editingNode.id, { template: event.target.value }), '例如：需求分析师')),
-  
-  
-  
-  
+
+
+
+
   field('节点说明（该节点要达成的最终目标）', editingNode.description, (event     ) => setNode(editingNode.id, { description: event.target.value }), '描述本节点的目标与预期结果', true),
-  
-  
-  
-  
+
+
+
+
   editingNode.id !== editing.nodes[0]?.id && h(React.Fragment, null,
-  
-  
-  
-  
-  
+
+
+
+
+
   h('label', { className: 'topology-field' }, '执行会话', h('select', { value: editingNode.executionSession || 'parent', onChange: (event     ) => setNode(editingNode.id, { executionSession: event.target.value }), style: inputStyle }, h('option', { value: 'root' }, '根主会话'), h('option', { value: 'parent' }, '父节点会话（默认）'), ...editing.nodes.filter((node     ) => node.type === 'main' || node.type === 'subagent').map((node     ) => h('option', { key: node.id, value: `node:${node.id}` }, `节点会话：${node.name}`)))),
-  
-  
-  
-  
-  
+
+
+
+
+
   h('div', { className: 'topology-field' }, '前置依赖（全部成功后触发）', h('div', { className: 'topology-template-deps' }, ...dependencyCandidates(editing.nodes, editingNode, editing.nodes.findIndex((node     ) => node.id === editingNode.id), editingNode.dependencies).map((node     ) => h('label', { key: node.id }, h('input', { type: 'checkbox', checked: editingNode.dependencies.includes(node.id), onChange: (event     ) => setNode(editingNode.id, { dependencies: event.target.checked ? [...editingNode.dependencies, node.id] : editingNode.dependencies.filter((id        ) => id !== node.id) }) }), node.name)))),
-  
-  
-  
-  
+
+
+
+
   ),
-  
-  
-  
-  
+
+
+
+
   h('section', { className: 'topology-template-subsection' }, h('div', { className: 'topology-template-panel-head' }, h('strong', null, '输出文件'), h('button', { type: 'button', style: buttonStyle, onClick: newOutput }, '＋ 添加')), ...(editingNode.outputs || []).map((output     , index        ) => h('div', { className: 'topology-template-output', key: index }, h('input', { value: output.path, placeholder: '相对或绝对文件路径', onChange: (event     ) => updateOutput(index, { path: event.target.value }), style: inputStyle }), h('input', { value: output.format, placeholder: '格式', onChange: (event     ) => updateOutput(index, { format: event.target.value }), style: inputStyle }), h('button', { type: 'button', onClick: () => setNode(editingNode.id, { outputs: editingNode.outputs.filter((_     , i        ) => i !== index) }) }, '移除')))),
-  
-  
-  
-  
+
+
+
+
   h('section', { className: 'topology-template-subsection' }, h('div', { className: 'topology-template-panel-head' }, h('strong', null, 'Hook 事件'), h('button', { type: 'button', style: buttonStyle, onClick: addHook }, '＋ 添加事件')), !(editingNode.hooks || []).length && h('p', { className: 'topology-template-hint' }, '可为所有节点配置节点生命周期或 DSH 事件。'), ...(editingNode.hooks || []).map((hook     , index        ) => h('div', { className: 'topology-template-hook', key: index }, h('select', { value: hook.event, onChange: (event     ) => updateHook(index, { event: event.target.value }), style: inputStyle }, h('option', { value: '' }, '请选择 DSH 事件'), ...hookEvents.map((group     ) => h('optgroup', { key: group.group, label: group.group }, ...group.items.map(([value, label]          ) => h('option', { key: value, value }, `${value} — ${label}`))))), h('textarea', { value: hook.action, onChange: (event     ) => updateHook(index, { action: event.target.value }), placeholder: '动作描述', style: inputStyle }), hook.event === 'orchestrator/node-end' && h('textarea', { value: hook.nextCondition, onChange: (event     ) => updateHook(index, { nextCondition: event.target.value }), placeholder: '满足什么条件后通知调度器进入后续节点', style: inputStyle }), h('label', null, h('input', { type: 'checkbox', checked: hook.output.enabled, onChange: (event     ) => updateHook(index, { output: { ...hook.output, enabled: event.target.checked } }) }), '节点结果输出（可选）'), hook.output.enabled && h(React.Fragment, null, h('input', { value: hook.output.format, onChange: (event     ) => updateHook(index, { output: { ...hook.output, format: event.target.value } }), placeholder: '结果格式', style: inputStyle }), h('input', { value: hook.output.path, onChange: (event     ) => updateHook(index, { output: { ...hook.output, path: event.target.value } }), placeholder: '结果文件路径', style: inputStyle }), h('textarea', { value: hook.output.template, onChange: (event     ) => updateHook(index, { output: { ...hook.output, template: event.target.value } }), placeholder: '输出内容说明', style: inputStyle })), h('button', { type: 'button', onClick: () => setNode(editingNode.id, { hooks: editingNode.hooks.filter((_     , i        ) => i !== index) }) }, '移除事件')))),
-  
-  
-  
-  
+
+
+
+
   editingNode.id !== editing.nodes[0]?.id && h('button', { type: 'button', className: 'topology-template-delete', onClick: () => removeNode(editingNode.id) }, '删除节点'),
-  
-  
-  
+
+
+
   ),
-  
-  
+
+
   ),
-  
-  
+
+
   h('footer', { className: 'topology-template-footer' }, h('span', null, '自定义模板保存在当前 DSH 用户配置中，供所有工作区复用。Hook 定义会保存；当前调度器尚未执行 Hook。'), h('button', { type: 'button', style: buttonStyle, onClick: () => setEditing(null) }, '取消'), h('button', { type: 'submit', disabled: busy, style: { ...buttonStyle, background: colors.primary, color: '#fff', borderColor: colors.primary } }, busy ? '保存中…' : '保存模板')),
-  
+
   ),
   )
   return h('section', { className: 'topology-template-space' },
-  
+
   h('header', { className: 'topology-template-header' }, h('div', null, h('h2', null, '模板空间'), h('p', null, '固定模板可查看或复制，自定义模板可编辑。模板对所有工作区共享。')), h('button', { type: 'button', style: { ...buttonStyle, background: colors.primary, color: '#fff', borderColor: colors.primary }, onClick: createTemplate }, '＋ 新建模板')),
-  
+
   error && h('p', { role: 'alert', className: 'topology-template-error' }, error),
-  
+
   h('input', { value: search, onChange: (event     ) => setSearch(event.target.value), placeholder: '搜索模板', style: { ...inputStyle, marginBottom: 12 } }),
-  
+
   h('details', { className: 'topology-template-group', open: true }, h('summary', null, h('span', null, '›'), h('strong', null, '固定模板'), h('span', null, '只读，可复制为自定义模板'), h('small', null, `${fixed.length} 个模板`)), h('div', { className: 'topology-template-card-grid' }, ...fixed.map((template     ) => h('article', { key: template.id, className: `topology-template-card${template.id === selected?.id ? ' selected' : ''}`, onClick: () => setSelectedId(template.id) }, h('div', { className: 'topology-template-card-head' }, h('strong', null, template.name), h('span', null, '固定模板')), h('p', null, `${template.nodes.length} 个阶段 · ${template.description}`), h('button', { type: 'button', style: buttonStyle, onClick: (event     ) => { event.stopPropagation(); copyTemplate(template) } }, '复制为自定义模板'))))),
-  
+
   h('details', { className: 'topology-template-group', open: false }, h('summary', null, h('span', null, '›'), h('strong', null, '自定义模板'), h('span', null, '你创建或复制的模板'), h('small', null, `${custom.length} 个模板`)), h('div', { className: 'topology-template-card-grid' }, ...custom.map((template     ) => h('article', { key: template.id, className: `topology-template-card${template.id === selected?.id ? ' selected' : ''}`, onClick: () => setSelectedId(template.id) }, h('div', { className: 'topology-template-card-head' }, h('strong', null, template.name), h('span', null, '自定义模板')), h('p', null, `${template.nodes.length} 个阶段 · 修改于 ${new Date(template.updatedAt).toLocaleString()}`), h('div', { className: 'topology-template-card-actions' }, h('button', { type: 'button', style: buttonStyle, onClick: (event     ) => { event.stopPropagation(); editTemplate(template) } }, '编辑模板')))))),
-  
+
   selected && h('section', { className: 'topology-template-detail' }, h('header', null, h('div', null, h('h3', null, selected.name), h('p', null, `${selected.description || ''} · ${selected.nodes.length} 个节点`)), selected.id.startsWith('custom-') ? h('button', { type: 'button', style: buttonStyle, onClick: () => editTemplate(selected) }, '编辑模板') : h('button', { type: 'button', style: buttonStyle, onClick: () => onUseTemplate(selected) }, '用此模板新建拓扑')), h('div', { className: 'topology-template-detail-nodes' }, ...selected.nodes.map((node     , index        ) => h('article', { key: node.id }, h('span', null, String(index + 1).padStart(2, '0')), h('div', null, h('strong', null, node.name), h('p', null, node.description)), h('div', null, ...(node.outputs || []).map((output     ) => h('code', { key: output.path }, output.path))))))),
-  
+
   !all.length && h('p', null, '模板正在加载…'),
   )}
 
@@ -690,6 +717,8 @@ function Panel({ workspaceSource, openSession, sessionId }                      
   const [goal, setGoal] = React.useState('')
   const [error, setError] = React.useState('')
   const [busy, setBusy] = React.useState(false)
+  const [modeDialog, setModeDialog] = React.useState(false)
+  const [executionChoices, setExecutionChoices] = React.useState({}                          )
   const [connection, setConnection] = React.useState('正在连接 DSH…')
   const [listError, setListError] = React.useState('')
   const [listMenu, setListMenu] = React.useState(null       )
@@ -860,14 +889,34 @@ function Panel({ workspaceSource, openSession, sessionId }                      
     setCreating(true)
   }
 
+  function openStartDialog() {
+    if (!current) return
+    const choices                         = {}
+    for (const node of current.nodes.filter((item     ) => item.type !== 'main')) {
+      const spec = nodeModeSpec(node)
+      choices[node.id] = spec.default === 'ask' ? (spec.options.length === 1 ? spec.options[0] : '') : spec.default
+    }
+    setExecutionChoices(choices)
+    setModeDialog(true)
+    setError('')
+  }
+
   async function start() {
     if (!current) return
     setBusy(true); setError('')
     try {
+      const executionModes                         = {}
+      for (const node of current.nodes.filter((item     ) => item.type !== 'main')) {
+        const spec = nodeModeSpec(node)
+        const selected = spec.default === 'ask' ? executionChoices[node.id] : spec.default
+        if (!selected) throw new Error(`请选择“${node.name}”的运行方式`)
+        if (!spec.options.includes(selected)) throw new Error(`“${node.name}”不支持所选运行方式`)
+        executionModes[node.id] = selected
+      }
       const saved = { ...current, goal: goal || current.nodes[0]?.description || current.name }
       await api('/topology', { method: 'POST', body: JSON.stringify(saved) })
-      const value = await api('/start', { method: 'POST', body: JSON.stringify({ statePath: current.statePath, goal: saved.goal }) })
-      setCurrent(value); setPaths([...paths])
+      const value = await api('/start', { method: 'POST', body: JSON.stringify({ statePath: current.statePath, goal: saved.goal, executionModes }) })
+      setCurrent(value); setPaths([...paths]); setModeDialog(false)
     } catch (e     ) { setError(e.message) }
     finally { setBusy(false) }
   }
@@ -897,12 +946,12 @@ function Panel({ workspaceSource, openSession, sessionId }                      
     if (!target) return
     const root = current.nodes.find((node     ) => node.type === 'main')
     if (action === 'edit') {
-      setEditor({ action, nodeId, name: target.name, type: target.type, template: target.template || '', description: target.description || '', executionSession: target.executionSession || 'root', dependencies: [...(target.dependencies || [])], hooks: (target.hooks || []).map(normalizeHook) })
+      setEditor({ action, nodeId, name: target.name, type: target.type, template: target.template || '', description: target.description || '', executionSession: target.executionSession || 'root', dependencies: [...(target.dependencies || [])], hooks: (target.hooks || []).map(normalizeHook), spec: { ...(target.spec || {}), goal: target.spec?.goal ?? target.description ?? '', executionMode: nodeModeSpec(target), onComplete: target.spec?.onComplete || { type: target.type === 'main' ? 'goal' : 'agent-result' } } })
     } else {
       setEditor({
         action, nodeId, name: '新步骤', type: 'subagent', description: '',
         executionSession: target.type === 'main' ? 'root' : `node:${target.id}`,
-        dependencies: [target.id], hooks: [],
+        dependencies: [target.id], hooks: [], spec: { goal: '', executionMode: { options: ['inline', 'agent'], default: 'ask' }, onComplete: { type: 'agent-result' } },
       })
     }
     setMenu(null)
@@ -918,11 +967,12 @@ function Panel({ workspaceSource, openSession, sessionId }                      
       nodes = nodes.map(node => node.id === editor.nodeId ? {
         ...node, name: editor.name.trim(), type: node.type === 'main' ? 'main' : editor.type,
         description: editor.description.trim(), template: editor.template || '', executionSession: editor.executionSession,
+        spec: { ...editor.spec, goal: editor.description.trim(), executionMode: { options: node.type === 'main' ? ['inline'] : ['inline', 'agent'], ...editor.spec?.executionMode, default: node.type === 'main' ? 'inline' : editor.spec?.executionMode?.default || 'ask' } },
         dependencies: node.type === 'main' ? [] : editor.dependencies, hooks: editor.hooks,
       } : node)
     } else {
       const id = `step-${crypto.randomUUID()}`
-      nodes.push({ id, name: editor.name.trim(), type: editor.type, template: editor.template || '', description: editor.description.trim(), executionSession: editor.executionSession, dependencies: editor.dependencies, hooks: editor.hooks, status: 'pending' })
+      nodes.push({ id, name: editor.name.trim(), type: editor.type, template: editor.template || '', description: editor.description.trim(), executionSession: editor.executionSession, dependencies: editor.dependencies, hooks: editor.hooks, spec: { ...editor.spec, goal: editor.description.trim(), executionMode: { options: ['inline', 'agent'], ...editor.spec?.executionMode } }, status: 'pending' })
       nextEditor = { ...editor, action: 'edit', nodeId: id }
     }
     setCurrent({ ...current, nodes, updatedAt: new Date().toISOString() })
@@ -1051,6 +1101,7 @@ function Panel({ workspaceSource, openSession, sessionId }                      
     .topology-modal{display:flex;flex-direction:column;width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:hidden;border-radius:13px;background:#fff;box-shadow:0 20px 60px #1e2c4830}
     .topology-modal-head,.topology-modal-foot{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid #edf0f5}.topology-modal-head h2{margin:0;font-size:16px}
     .topology-modal-body{display:grid;gap:13px;overflow:auto;padding:18px 20px}.topology-field{display:grid;gap:6px;color:#7888a1;font-size:12px;font-weight:600}.topology-field textarea{min-height:74px;resize:vertical;line-height:1.5}
+    .topology-mode-list{display:grid;gap:8px}.topology-mode-row{display:grid;grid-template-columns:minmax(0,1fr) 190px;align-items:center;gap:12px;padding:10px;border:1px solid #e3e9f2;border-radius:8px}.topology-mode-row strong{display:block;color:#354563;font-size:12px}.topology-mode-row span{display:block;margin-top:4px;color:#8998ad;font-size:11px}
     .topology-modal-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.topology-dependencies{display:grid;gap:5px;max-height:150px;overflow:auto;padding:8px;border:1px solid #e3e9f2;border-radius:7px}
     .topology-dependencies label{display:flex;align-items:center;gap:8px;padding:4px;color:#617089;font-size:12px;font-weight:400}.topology-hint{color:#a1aec1;font-size:11px;line-height:1.5}
     .topology-hooks{display:grid;gap:12px;padding:12px;border:1px solid #e3e9f2;border-radius:8px}.topology-hook-head{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#7888a1;font-size:12px;font-weight:600}.topology-hook-card{display:grid;gap:10px;padding:12px;border:1px solid #e7ebf3;border-radius:7px}.topology-hook-row{display:flex;gap:8px;align-items:center}
@@ -1071,7 +1122,7 @@ function Panel({ workspaceSource, openSession, sessionId }                      
       current
         ? h('div', { style: { display: 'flex', gap: 8 } },
             h('button', { type: 'button', style: { ...buttonStyle, color: colors.ink }, onClick: () => { setCurrent(null); setMenu(null) } }, '返回列表'),
-            h('button', { type: 'button', disabled: busy || ['running', 'blocked'].includes(current.phase), style: { ...buttonStyle, background: colors.primary, color: '#fff', borderColor: colors.primary, opacity: busy || ['running', 'blocked'].includes(current.phase) ? 0.7 : 1 }, onClick: start }, busy ? '处理中…' : '启动'),
+            h('button', { type: 'button', disabled: busy || ['running', 'blocked'].includes(current.phase), style: { ...buttonStyle, background: colors.primary, color: '#fff', borderColor: colors.primary, opacity: busy || ['running', 'blocked'].includes(current.phase) ? 0.7 : 1 }, onClick: openStartDialog }, busy ? '处理中…' : '启动'),
           )
       : creating
         ? h('button', { type: 'button', style: { ...buttonStyle, color: colors.ink }, onClick: () => { setCreating(false); setError('') } }, '返回列表')
@@ -1148,7 +1199,11 @@ function Panel({ workspaceSource, openSession, sessionId }                      
         h('strong', null, '流程受阻，后续节点已暂停'),
         ...current.nodes.filter((node     ) => node.status === 'blocked').map((node     ) => h('div', { key: node.id, style: { marginTop: 8 } },
           h('span', null, `${node.name}：${node.diagnostic || '未提供原因'}`),
-          node.type === 'subagent' ? h('button', { type: 'button', disabled: busy, style: { ...buttonStyle, marginLeft: 10 }, onClick: () => retryNode(node.id) }, '重试节点') : h('span', null, '（请在主会话中处理并恢复 Goal）'),
+          node.type === 'subagent' && node.executionMode === 'inline' && node.goalId
+            ? h('span', null, '请在执行会话中处理当前 Goal，完成后自动继续')
+            : node.type === 'subagent'
+              ? h('button', { type: 'button', disabled: busy, style: { ...buttonStyle, marginLeft: 10 }, onClick: () => retryNode(node.id) }, '重试节点')
+              : h('span', null, '（请在主会话中处理并恢复 Goal）'),
         )),
         current.notificationError && h('div', { style: { marginTop: 8 } }, `通知主会话失败：${current.notificationError}`),
       ),
@@ -1178,6 +1233,26 @@ function Panel({ workspaceSource, openSession, sessionId }                      
         editor && !inspectorCollapsed && h(TopologyNodeInspector, { current, editor, setEditor, saveNode, updateHook, removeNode, inputStyle, buttonStyle }),
       ),
       current.phase === 'running' && h('p', { style: { color: '#a86a1b', fontSize: 12 } }, '调度器正在运行；节点状态会自动刷新。'),
+    ),
+    current && modeDialog && h('div', { className: 'topology-modal-backdrop', onMouseDown: (event     ) => { if (event.target === event.currentTarget && !busy) setModeDialog(false) } },
+      h('section', { className: 'topology-modal', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'topology-run-mode-title' },
+        h('header', { className: 'topology-modal-head' }, h('h2', { id: 'topology-run-mode-title' }, '确认本次运行方式'), h('button', { type: 'button', disabled: busy, 'aria-label': '关闭', onClick: () => setModeDialog(false) }, '×')),
+        h('div', { className: 'topology-modal-body' },
+          h('p', { className: 'topology-hint', style: { margin: 0 } }, '运行方式按节点 spec 配置；标记为“运行时选择”的节点需要在这里确认，本次选择会写入拓扑 JSON。'),
+          h('div', { className: 'topology-mode-list' }, ...current.nodes.filter((node     ) => node.type !== 'main').map((node     ) => {
+            const spec = nodeModeSpec(node)
+            const requiresChoice = spec.default === 'ask' && spec.options.length > 1
+            const value = spec.default === 'ask' ? executionChoices[node.id] || '' : spec.default
+            return h('label', { className: 'topology-mode-row', key: node.id },
+              h('div', null, h('strong', null, node.name), h('span', null, requiresChoice ? '请为本次执行选择会话方式' : `由 spec 指定：${modeLabel(value)}`)),
+              requiresChoice
+                ? h('select', { required: true, value, style: inputStyle, onChange: (event     ) => setExecutionChoices((old     ) => ({ ...old, [node.id]: event.target.value })) }, h('option', { value: '' }, '请选择'), ...spec.options.map((option        ) => h('option', { key: option, value: option }, modeLabel(option))))
+                : h('span', { style: { color: colors.primary, fontSize: 12, fontWeight: 650 } }, modeLabel(value)),
+            )
+          })),
+        ),
+        h('footer', { className: 'topology-modal-foot' }, h('button', { type: 'button', disabled: busy, style: buttonStyle, onClick: () => setModeDialog(false) }, '取消'), h('button', { type: 'button', disabled: busy || current.nodes.some((node     ) => node.type !== 'main' && nodeModeSpec(node).default === 'ask' && nodeModeSpec(node).options.length > 1 && !executionChoices[node.id]), style: { ...buttonStyle, background: colors.primary, color: '#fff', borderColor: colors.primary }, onClick: start }, busy ? '启动中…' : '确认并启动')),
+      ),
     ),
   )
 }
