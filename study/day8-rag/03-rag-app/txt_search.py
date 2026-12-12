@@ -6,13 +6,12 @@ import os
 from langchain_classic.memory import ConversationBufferMemory
 from langchain_community.chat_message_histories import StreamlitChatMessageHistory
 from langchain_community.document_loaders import TextLoader
-from langchain_openai import OpenAIEmbeddings
+from core import GLMEmbeddings, create_chat_model
 from langchain_chroma import Chroma
 from langchain_core.prompts import PromptTemplate
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_classic.agents import create_react_agent, AgentExecutor
 from langchain_community.callbacks.streamlit import StreamlitCallbackHandler
-from langchain_openai import ChatOpenAI
 
 # 设置Streamlit应用的页面标题和布局
 st.set_page_config(page_title="Rag Agent", layout="wide")
@@ -33,7 +32,7 @@ if not uploaded_files:
 def configure_retriever(uploaded_files):
     # 读取上传的文档，并写入一个临时目录
     docs = []
-    temp_dir = tempfile.TemporaryDirectory(dir=r"D:\\")
+    temp_dir = tempfile.TemporaryDirectory()
     for file in uploaded_files:
         temp_filepath = os.path.join(temp_dir.name, file.name)
         with open(temp_filepath, "wb") as f:
@@ -47,7 +46,7 @@ def configure_retriever(uploaded_files):
     splits = text_splitter.split_documents(docs)
 
     # 使用OpenAI的向量模型生成文档的向量表示
-    embeddings = OpenAIEmbeddings()
+    embeddings = GLMEmbeddings()
     vectordb = Chroma.from_documents(splits, embeddings)
 
     # 创建文档检索器
@@ -135,7 +134,7 @@ base_prompt = PromptTemplate.from_template(base_prompt_template)
 prompt = base_prompt.partial(instructions=instructions)
 
 # 创建llm
-llm = ChatOpenAI()
+llm = create_chat_model()
 
 # 创建react Agent
 agent = create_react_agent(llm, tools, prompt)

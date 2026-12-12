@@ -4,7 +4,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import LLMResult
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI
+from core import create_chat_model
 
 
 # 定义一个日志处理器类，继承自BaseCallbackHandler
@@ -54,7 +54,7 @@ class LoggingHandler2(BaseCallbackHandler):
 callbacks = [LoggingHandler(),LoggingHandler2()]
 
 # 实例化一个ChatOpenAI对象，使用gpt-4模型
-llm = ChatOpenAI(model="gpt-4")
+llm = create_chat_model()
 
 # 创建一个聊天提示模板，模板内容为“What is 1 + {number}?”
 prompt = ChatPromptTemplate.from_template("What is 1 + {number}?")
