@@ -8,9 +8,10 @@ import type { ExecutionMode, TopologySession } from './topology-store.js'
 import { listFixedTemplates, readCustomTemplates, saveCustomTemplate } from './template-store.js'
 
 export const name = 'dsh-task-orchestrator'
-export const inject = ['connection', 'agents', 'subagents', 'sessionController', 'goals', 'workspaceRegistry']
+export const inject = ['connection', 'agents', 'subagents', 'sessionController', 'goals', 'workspaceRegistry', 'tools']
 
 type HostContext = OrchestratorContext & {
+  tools: { register: (tool: any) => () => void }
   goals: { create: (agent: any, request: { objective: string }) => { id: string }; get: (agent: any) => any }
   workspaceRegistry: { get: (id: string) => { path: string } | undefined }
   on: (event: string, listener: (...payload: any[]) => void) => () => void
@@ -37,6 +38,21 @@ type InlineCapture = { promptText: string; turn?: number; started: boolean; mess
 type ActiveRun = {
   topology: TopologySession; rootGoalId: string; runId: string; working: boolean; dirty: boolean
   inlineCaptures: Map<string, InlineCapture>; sessionTurns: Map<string, number>
+}
+type NativeSubagentRun = {
+  taskId?: string
+  nodeId?: string
+  designId?: string
+  runId?: string
+  childId: string
+  parentSessionId?: string
+  status: 'running' | 'completed' | 'failed'
+  startedAt: string
+  completedAt?: string
+  stopReason?: string
+  output?: readonly { type?: string; text?: string }[]
+  diagnostic?: string
+  notificationError?: string
 }
 
 function textContent(value: any): string {
@@ -72,6 +88,71 @@ async function readBody<T>(request: Request): Promise<T> {
 
 export function apply(ctx: HostContext): void {
   const orchestrator = new TaskOrchestrator(ctx)
+  const nativeSubagents = new Map<string, NativeSubagentRun>()
+  const unregisterSubagentTool = ctx.tools.register({
+    name: 'lm_spec_start_subagent',
+    description: '在当前 DSH 会话中启动原生子代理。提供 lm-spec 的 taskId 或 nodeId 时立即返回 childId；子代理结束后插件会通过 SessionController 通知发起它的主会话，主 Agent 可继续工作并用 lm_spec_subagent_status 获取结果。两个 ID 都不提供时等待并返回子代理结果。',
+    parameters: { type: 'object', properties: { prompt: { type: 'string', description: '完整任务提示词，包含简报、资料、技能正文与回写要求。' }, label: { type: 'string', description: '子代理显示名称。' }, taskId: { type: 'string', description: 'lm-spec 编码任务 ID；提供时异步返回并登记父子会话。' }, nodeId: { type: 'string', description: 'lm-spec 流程节点 ID；提供时异步返回并登记父子会话。' }, designId: { type: 'string', description: 'lm-spec 需求标识。' }, runId: { type: 'string', description: 'lm-spec 当前运行 ID。' } }, required: ['prompt'] },
+    async execute(args: { prompt: string; label?: string; taskId?: string; nodeId?: string; designId?: string; runId?: string }, exec: any) {
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
+      if (!prompt) throw new Error('prompt 不能为空')
+      const taskId = args.taskId?.trim() || undefined
+      const nodeId = args.nodeId?.trim() || undefined
+      if (taskId && nodeId) throw new Error('taskId 和 nodeId 只能选择一个')
+      const parentId = exec?.agent?.id ?? exec?.session?.id
+      const parent = exec?.agent ?? (parentId ? ctx.agents.get(parentId) : undefined)
+      if (!parent) throw new Error('找不到当前 DSH 父 Agent')
+      if (!ctx.subagents.getProvider('spawn')) throw new Error('DSH 未注册 spawn 子代理提供方')
+      const activation = await ctx.subagents.startActivation({
+        provider: 'spawn', parent, prompt: [{ type: 'text', text: prompt }],
+        label: args.label?.trim() || 'lm-spec 任务', name: `lm-spec-${randomUUID().slice(0, 8)}`,
+        delivery: 'caller', signal: exec?.signal ?? new AbortController().signal,
+      })
+      if (taskId || nodeId) {
+        const run: NativeSubagentRun = { taskId, nodeId, designId: args.designId?.trim() || undefined, runId: args.runId?.trim() || undefined, childId: activation.childId, parentSessionId: typeof parentId === 'string' ? parentId : undefined, status: 'running', startedAt: new Date().toISOString() }
+        nativeSubagents.set(activation.childId, run)
+        const notifyParent = () => {
+          if (!run.parentSessionId) return
+          const detail = run.status === 'completed' ? '已完成' : '失败或停止'
+          const target = run.taskId ? `task=${run.taskId}` : `node=${run.nodeId}`
+          const followup = run.taskId
+            ? '请同步宿主状态到 lm-spec 账本，并确认任务提交/审查或处理失败后继续流程。'
+            : `请检查节点 ${run.nodeId} 的 outputs；确认文件非空后运行 lm-spec node complete ${run.nodeId}，或说明阻塞原因，再继续流程。`
+          const message = `lm-spec 子代理阶段${detail}：${target}${run.designId ? `，design=${run.designId}` : ''}${run.runId ? `，runId=${run.runId}` : ''}，childId=${run.childId}，status=${run.status}。请调用 lm_spec_subagent_status 获取最终结果；${followup}`
+          void ctx.sessionController.prompt({ requestId: randomUUID(), sessionId: run.parentSessionId, mode: 'queue', content: [{ type: 'text', text: message }] }, new AbortController().signal)
+            .catch(error => { run.notificationError = error instanceof Error ? error.message : String(error) })
+        }
+        void activation.result.then(result => {
+          run.status = result.stopReason === 'completed' ? 'completed' : 'failed'
+          run.completedAt = new Date().toISOString()
+          run.stopReason = result.stopReason
+          run.output = result.output
+          run.diagnostic = result.diagnostic
+          notifyParent()
+        }).catch(error => {
+          run.status = 'failed'
+          run.completedAt = new Date().toISOString()
+          run.diagnostic = error instanceof Error ? error.message : String(error)
+          notifyParent()
+        })
+        return { ...run, sessionId: run.childId }
+      }
+      const result = await activation.result
+      return { childId: activation.childId, stopReason: result.stopReason, output: result.output, diagnostic: result.diagnostic }
+    },
+  })
+  const unregisterSubagentStatusTool = ctx.tools.register({
+    name: 'lm_spec_subagent_status',
+    description: '查询本插件管理的 DSH 原生子代理生命周期状态。running 表示宿主仍持有未完成的子代理 activation；完成后返回子代理结果。',
+    parameters: { type: 'object', properties: { childId: { type: 'string', description: 'lm_spec_start_subagent 返回的 childId。' } }, required: ['childId'] },
+    execute(args: { childId: string }) {
+      const childId = typeof args.childId === 'string' ? args.childId.trim() : ''
+      if (!childId) throw new Error('childId 不能为空')
+      const run = nativeSubagents.get(childId)
+      return run ? { ...run } : { childId, status: 'unknown', message: '当前 DSH 插件进程没有该子代理的生命周期记录' }
+    },
+  })
+  ctx.effect(() => () => { unregisterSubagentTool(); unregisterSubagentStatusTool() })
   const active = new Map<string, ActiveRun>()
   const outputSchema = { type: 'object', properties: { status: { type: 'string', enum: ['succeeded', 'blocked', 'failed'] }, summary: { type: 'string' }, reason: { type: 'string' } }, required: ['status', 'summary', 'reason'], additionalProperties: false }
   const writes = new Map<string, Promise<void>>()

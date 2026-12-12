@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { apply } from '../lib/index.js'
 
-function setupStartHarness(folder, { sessionId = 'main-session', spawnAvailable = true } = {}) {
+function setupStartHarness(folder, { sessionId = 'main-session', spawnAvailable = true, subagentResult } = {}) {
   const routes = []
   const listeners = new Map()
   const activeGoals = new Map()
   const prompts = []
+  const registeredTools = []
   let created = 0
   let goalSequence = 0
   let sessionSequence = 0
@@ -32,8 +33,9 @@ function setupStartHarness(folder, { sessionId = 'main-session', spawnAvailable 
     workspaceRegistry: { get: id => id === 'workspace' ? { path: folder } : undefined },
     subagents: {
       getProvider: name => name === 'spawn' && spawnAvailable ? { name } : undefined,
-      async startActivation() { throw new Error('not used') },
+      async startActivation(spec) { prompts.push(spec); return { childId: 'child-1', result: subagentResult ?? Promise.resolve({ stopReason: 'completed', output: [{ type: 'text', text: 'child result' }] }) } },
     },
+    tools: { register(tool) { registeredTools.push(tool); return () => {} } },
     sessionController: {
       async create() { created++; return { sessionId } },
       async prompt(value, signal) { signal.throwIfAborted(); prompts.push(value); return { accepted: true } },
@@ -46,6 +48,7 @@ function setupStartHarness(folder, { sessionId = 'main-session', spawnAvailable 
   return {
     routes,
     prompts,
+    registeredTools,
     get created() { return created },
     emitSessionEvent(type, data) {
       if (type === 'turn/start') agent.status = 'running'
@@ -85,6 +88,7 @@ test('registers the orchestration HTTP routes and disposes them with the plugin'
   const ctx = {
     agents: { get() { return undefined } },
     subagents: { getProvider() { return undefined }, async startActivation() { throw new Error('not used') } },
+    tools: { register() { return () => {} } },
     sessionController: { async create() { return { sessionId: 'new-main' } }, async prompt() { return { accepted: true } } },
     on() { return () => {} },
     effect(register) { disposers.push(register()) },
@@ -105,6 +109,73 @@ test('registers the orchestration HTTP routes and disposes them with the plugin'
   assert.ok(routes.every(route => route.disposed), 'all routes must be removed when the plugin unloads')
 })
 
+test('native lm-spec tool starts a DSH child with the exact supplied prompt and returns its result', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dsh-native-subagent-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const harness = setupStartHarness(folder)
+  const tool = harness.registeredTools.find(item => item.name === 'lm_spec_start_subagent')
+  assert.ok(tool, 'plugin registers the native subagent tool')
+  const response = await tool.execute({ prompt: 'TASK + SKILL BODY', label: '实现任务' }, { agent: { id: 'main-session' }, signal: new AbortController().signal })
+  assert.equal(harness.prompts[0].provider, 'spawn')
+  assert.equal(harness.prompts[0].prompt[0].text, 'TASK + SKILL BODY')
+  assert.equal(harness.prompts[0].parent.id, 'main-session')
+  assert.equal(response.childId, 'child-1')
+  assert.equal(response.output[0].text, 'child result')
+})
+
+test('native lm-spec task dispatch returns immediately and exposes the parent-child session lifecycle', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dsh-native-task-status-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  let finish
+  const childPromise = new Promise(resolve => { finish = resolve })
+  const harness = setupStartHarness(folder, { subagentResult: childPromise })
+  const startTool = harness.registeredTools.find(item => item.name === 'lm_spec_start_subagent')
+  const statusTool = harness.registeredTools.find(item => item.name === 'lm_spec_subagent_status')
+  assert.ok(statusTool, 'plugin registers a parent-facing child status tool')
+  const response = await Promise.race([
+    startTool.execute({ prompt: 'TASK', taskId: 'task-0001', designId: 'demo-design', runId: 'run-1' }, { agent: { id: 'main-session' }, signal: new AbortController().signal }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('start tool blocked while child is running')), 100)),
+  ])
+  assert.equal(response.status, 'running')
+  assert.equal(response.childId, 'child-1')
+  assert.equal(response.designId, 'demo-design')
+  const running = await statusTool.execute({ childId: 'child-1' })
+  assert.equal(running.status, 'running')
+  assert.equal(running.taskId, 'task-0001')
+  finish({ stopReason: 'completed', output: [{ type: 'text', text: 'done' }] })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const completed = await statusTool.execute({ childId: 'child-1' })
+  assert.equal(completed.status, 'completed')
+  assert.equal(completed.output[0].text, 'done')
+  const notification = harness.prompts.find(item => item?.mode === 'queue' && item.sessionId === 'main-session')
+  assert.ok(notification, 'the host queues a completion notification to the originating main session')
+  assert.match(notification.content[0].text, /task-0001/)
+  assert.match(notification.content[0].text, /completed/)
+})
+
+test('native lm-spec node dispatch returns immediately and notifies the main session on completion', async t => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dsh-native-node-status-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  let finish
+  const childPromise = new Promise(resolve => { finish = resolve })
+  const harness = setupStartHarness(folder, { subagentResult: childPromise })
+  const startTool = harness.registeredTools.find(item => item.name === 'lm_spec_start_subagent')
+  const statusTool = harness.registeredTools.find(item => item.name === 'lm_spec_subagent_status')
+  const response = await Promise.race([
+    startTool.execute({ prompt: 'NODE INPUT CARD', nodeId: 'p2-design', designId: 'demo-design' }, { agent: { id: 'main-session' }, signal: new AbortController().signal }),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('node dispatch blocked while child is running')), 100)),
+  ])
+  assert.equal(response.status, 'running')
+  assert.equal(response.nodeId, 'p2-design')
+  finish({ stopReason: 'completed', output: [{ type: 'text', text: 'design done' }] })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const completed = await statusTool.execute({ childId: 'child-1' })
+  assert.equal(completed.nodeId, 'p2-design')
+  const notification = harness.prompts.find(item => item?.mode === 'queue' && item.sessionId === 'main-session')
+  assert.ok(notification, 'the host queues a node completion notification to the originating main session')
+  assert.match(notification.content[0].text, /node=p2-design/)
+})
+
 test('deletes draft topology JSON and rejects non-draft topology deletion', async t => {
   const folder = await mkdtemp(path.join(tmpdir(), 'dsh-topology-delete-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
@@ -112,6 +183,7 @@ test('deletes draft topology JSON and rejects non-draft topology deletion', asyn
   const ctx = {
     agents: { get() { return undefined } },
     subagents: { getProvider() { return undefined }, async startActivation() { throw new Error('not used') } },
+    tools: { register() { return () => {} } },
     sessionController: { async create() { return { sessionId: 'new-main' } }, async prompt() { return { accepted: true } } },
     on() { return () => {} },
     effect(register) { register() },

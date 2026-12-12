@@ -11,6 +11,7 @@ DSH Web 侧栏插件提供拓扑会话列表、新建入口、模板空间、节
 - 每个非主节点在启动前按 spec 选择“当前会话”或“子代理”；无执行 spec 的旧 JSON 按运行时选择处理。选择结果写入当前拓扑 JSON 的运行记录。
 - 中控按全部前置依赖成功后调度节点。当前会话节点通过 DSH Goal 执行；监听 Goal 状态及 Session turn 事件，确认关联 turn 结束后记录助手实际文本并推进。Goal 可跨多个 turn 续跑。
 - 子代理节点通过 `ctx.subagents.startActivation()` 启动，并校验结构化结果中的状态与摘要后再推进；受阻或失败会停止后续调度。
+- 为 lm-spec 节点和任务提供 `lm_spec_start_subagent` 与 `lm_spec_subagent_status`：启动参数提供 `nodeId` 或 `taskId` 时立即返回真实 `childId`；activation 进入 `completed` 或 `failed` 后，插件通过 `SessionController.prompt` 把终态通知排入发起它的主会话。主会话随后查询状态、检查节点 outputs 或确认任务已提交并执行审查。两种 ID 不能同时传；都不传时保持原有等待结果行为。状态记录仅在当前插件进程内有效，插件重启后无法查询旧 activation。
 - inline 节点若关联的 Goal 受阻，需在该执行会话中处理；Goal 完成后会自动继续。未创建本节点 Goal 的外部阻塞可在解除后重试。
 - Hook 定义可保存到模板和拓扑 JSON，但执行尚未接入；带 Hook 的拓扑在启动校验阶段会被拒绝。人工确认、自定义节点、动态子代理以及结果文件写出也尚未接入。
 - JSON 文件采用临时文件写入；新拓扑不会覆盖已存在的其他拓扑文件。损坏或不兼容 JSON 会显示错误。
