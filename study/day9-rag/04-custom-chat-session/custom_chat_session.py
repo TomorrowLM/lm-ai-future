@@ -48,13 +48,14 @@ system_prompt = (
     "\n\n"
     "{context}"
 )
-# 创建一个 ChatPromptTemplate 对象，用于生成提示词
-prompt = ChatPromptTemplate.from_messages(
-    [
-        ("system", system_prompt),
-        ("human", "{input}"),
-    ]
-)
+
+# # 创建一个 ChatPromptTemplate 对象，用于生成提示词
+# prompt = ChatPromptTemplate.from_messages(
+#     [
+#         ("system", system_prompt),
+#         ("human", "{input}"),
+#     ]
+# )
 
 # 创建一个带有聊天历史记录的提示词模板
 qa_prompt = ChatPromptTemplate.from_messages(
@@ -67,10 +68,10 @@ qa_prompt = ChatPromptTemplate.from_messages(
 
 # 创建一个 ChatOpenAI 对象，表示聊天模型
 llm = ChatOpenAI()
-# 创建一个问答链
-question_answer_chain = create_stuff_documents_chain(llm, prompt)
-# 创建一个检索链，将检索器和问答链结合
-rag_chain = create_retrieval_chain(retriever, question_answer_chain)
+# # 创建一个问答链
+# question_answer_chain = create_stuff_documents_chain(llm, prompt)
+# # 创建一个检索链，将检索器和问答链结合
+# rag_chain = create_retrieval_chain(retriever, question_answer_chain)
 
 # 定义上下文化问题的系统提示词
 contextualize_q_system_prompt = (
@@ -87,7 +88,7 @@ contextualize_q_prompt = ChatPromptTemplate.from_messages(
         ("human", "{input}"),
     ]
 )
-    # 创建一个带有历史记录感知的检索器
+# 创建一个带有历史记录感知的检索器
 history_aware_retriever = create_history_aware_retriever(
     llm, retriever, contextualize_q_prompt
 )
