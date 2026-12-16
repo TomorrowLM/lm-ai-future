@@ -1,21 +1,17 @@
 # 导入Streamlit库，用于创建Web应用
 import streamlit as st
 # 导入递归字符文本分割器，用于将文档分割成小块
-from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 # 导入FAISS向量存储，用于存储和检索文档嵌入
 from langchain_community.vectorstores import FAISS
-# 导入OpenAI聊天模型
-from langchain_openai import ChatOpenAI
-# 导入OpenAI嵌入模型，用于生成文本嵌入
-from langchain_openai import OpenAIEmbeddings
+# 使用项目统一的聊天模型和文本嵌入配置
+from core import GLMEmbeddings, create_chat_model
 # 导入Document类，用于封装文档内容和元数据
 from langchain_core.documents import Document
 # 导入对话检索链，用于处理对话和检索
-from langchain.chains import ConversationalRetrievalChain
-# 导入docx库，用于处理Word文档
-import docx
-# 导入PyPDF2库，用于处理PDF文档
-from PyPDF2 import PdfReader
+from langchain_classic.chains import ConversationalRetrievalChain
+# 使用项目已有的 pypdf 读取 PDF 文档
+from pypdf import PdfReader
 
 # 设置页面配置，包括标题、图标和布局
 st.set_page_config(page_title="文档问答", page_icon=":robot:", layout="wide")
@@ -102,7 +98,8 @@ def get_pdf_text(pdf_docs):
                     )
                 )
         elif document.type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-            # 读取Word文档
+            # 只在处理 Word 文件时加载可选依赖。
+            import docx
             doc = docx.Document(document)
             for idx, paragraph in enumerate(doc.paragraphs):
                 docs.append(
@@ -130,16 +127,16 @@ def get_text_chunks(docs):
 
 # 创建向量存储
 def get_vectorstore(docs_chunks):
-    # 创建OpenAI嵌入模型
-    embeddings = OpenAIEmbeddings()
+    # 使用项目统一的嵌入模型
+    embeddings = GLMEmbeddings()
     # 创建FAISS向量存储
     vectorstore = FAISS.from_documents(docs_chunks, embedding=embeddings)
     return vectorstore
 
 # 创建对话检索链
 def get_conversation_chain(vectorstore):
-    # 创建OpenAI聊天模型
-    llm = ChatOpenAI(model="gpt-4o")
+    # 使用项目统一的多提供方聊天模型
+    llm = create_chat_model()
     conversation_chain = ConversationalRetrievalChain.from_llm(
         llm=llm,
         # 使用向量存储作为检索器
@@ -152,16 +149,17 @@ def get_conversation_chain(vectorstore):
 # 处理用户输入并生成响应
 def handle_userinput_pdf(user_question):
     # 获取聊天历史
-    chat_history = st.session_state.chat_history
-    # 生成响应
-    response = st.session_state.conversation(
+    messages = st.session_state.chat_history
+    # 检索链需要 (问题, 回答) 对，而界面历史按角色逐条保存。
+    chat_history = [(messages[i][1], messages[i + 1][1]) for i in range(0, len(messages), 2)]
+    response = st.session_state.conversation.invoke(
         {"question": user_question, "chat_history": chat_history}
     )
     # 添加用户问题到聊天历史
     st.session_state.chat_history.append(("user", user_question))
     # 添加机器人回答到聊天历史
     st.session_state.chat_history.append(("assistant", response["answer"]))
-
+    print(st.session_state.chat_history)
     # 显示用户问题
     st.write(
         user_template.replace("{{MSG}}", user_question),
@@ -213,7 +211,7 @@ def main():
         pdf_docs = st.file_uploader(
             "选择文件",
             # 支持的文件类型
-            type=["pdf", "txt", "doc", "docx"],
+            type=["pdf", "txt", "docx"],
             # 支持多文件上传
             accept_multiple_files=True,
         )
